@@ -740,7 +740,17 @@ public final class BatchOptimizer extends NamedAlgorithm {
       return 0.0f;
     }
 
-    int threadPoolSize = Math.max(1, this.settings.getOptimizerMaxThreads());
+    int configuredThreads = Math.max(1, this.settings.getOptimizerMaxThreads());
+    // Each worker holds a copy of the board: no more workers than the heap holds.
+    int threadPoolSize = OptimizerMemoryBudget.workers(configuredThreads);
+    if (threadPoolSize < configuredThreads && passNo == 1) {
+      job.logInfo(
+          "Optimizer uses "
+              + threadPoolSize
+              + " of "
+              + configuredThreads
+              + " threads: each keeps a copy of the board, and the heap holds no more.");
+    }
 
     String optimizationPassId =
         "BatchOptRoute.opt_route_pass #"

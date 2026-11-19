@@ -94,6 +94,9 @@ public final class CliRunner {
     if (!routingJob.loadKiCadDesignRules(globalSettings.initialKiCadDesignRulesFile)) {
       return false;
     }
+    if (!routingJob.loadKiCadBoardInfo(globalSettings.initialKiCadBoardInfoFile)) {
+      return false;
+    }
 
     routingJob.routerSettings = settingsMerger.merge();
     routingJob.drcSettings = globalSettings.drcSettings.clone();

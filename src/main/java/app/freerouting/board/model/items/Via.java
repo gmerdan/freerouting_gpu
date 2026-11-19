@@ -225,14 +225,18 @@ public class Via extends DrillItem implements Serializable {
 
   /**
    * Whether the board rules let this via share copper with {@code pin}, an SMD pad of its own net:
-   * always under {@code via_in_pad}, and under {@code via_touching_pad} while its drill hole stays
-   * outside the pad. The router already inserts its own vias with that permission; this extends it
-   * to the vias the board came with, so the design rule check does not report the vias that made
-   * the router allow it. Called from search tree queries, so it must not query the tree itself.
+   * always for a via the board came with, still where it came (the contact is the board author's,
+   * and the EDA tool does not report it), always under {@code via_in_pad}, and under {@code
+   * via_touching_pad} while its drill hole stays outside the pad. Called from search tree queries,
+   * so it must not query the tree itself.
    */
   private boolean ownPadAllowedByRules(Pin pin) {
     if (this.board == null || this.board.rules == null) {
       return false;
+    }
+    if (this.getCenter() instanceof IntPoint center
+        && this.board.rules.isOwnViaAt(this.getId(), center.x, center.y)) {
+      return true;
     }
     if (this.board.rules.isViaInPad()) {
       return true;

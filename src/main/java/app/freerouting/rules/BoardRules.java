@@ -51,9 +51,20 @@ public class BoardRules implements Serializable {
   private boolean useSlowAutorouteAlgorithm;
   private int holeClearance;
   private int minHoleToHole;
+
+  /** The inputs of the KiCad pour model, or null when the legacy plane model is used. */
+  private PourRules pourRules;
+
   private Boolean exactCopper = true;
   private boolean viaInPad;
   private boolean viaTouchingPad;
+
+  /**
+   * The vias the board came with: item id to centre (see {@link #isOwnViaAt}). Null in a board
+   * saved before this field existed.
+   */
+  private java.util.Map<Integer, Long> ownViaLocations = new java.util.HashMap<>();
+
   public transient double clearanceToleranceUm = 1.0;
   public transient java.util.Map<Integer, PinClearanceSource> pinClearanceSources;
 
@@ -267,6 +278,19 @@ public class BoardRules implements Serializable {
     return minHoleToHole;
   }
 
+  /**
+   * The inputs of the KiCad pour model (router.plane_model=kicad), or null when pours use the
+   * legacy plane connectivity model.
+   */
+  public PourRules getPourRules() {
+    return pourRules;
+  }
+
+  /** Selects the KiCad pour model with these inputs, or the legacy model with null. */
+  public void setPourRules(PourRules value) {
+    this.pourRules = value;
+  }
+
   /** Sets the hole-to-hole minimum ({@link #getMinHoleToHole()}). */
   public void setMinHoleToHole(int value) {
     this.minHoleToHole = Math.max(0, value);
@@ -305,6 +329,37 @@ public class BoardRules implements Serializable {
   public void setViaInPad(boolean viaInPad, boolean viaTouchingPad) {
     this.viaInPad = viaInPad;
     this.viaTouchingPad = viaTouchingPad;
+  }
+
+  /**
+   * Records a via the board came with (see {@link #isOwnViaAt}).
+   *
+   * @param viaId the item id of the via
+   * @param x the x coordinate of its centre
+   * @param y the y coordinate of its centre
+   */
+  public void addOwnVia(int viaId, int x, int y) {
+    if (this.ownViaLocations == null) {
+      this.ownViaLocations = new java.util.HashMap<>();
+    }
+    this.ownViaLocations.put(viaId, packLocation(x, y));
+  }
+
+  /**
+   * Whether the via with this id is one the board came with, still at the location it came at. Such
+   * a via may share copper with SMD pads of its own net whatever the via-in-pad settings: the
+   * contact is the board author's, and the EDA tool does not report it.
+   */
+  public boolean isOwnViaAt(int viaId, int x, int y) {
+    if (this.ownViaLocations == null) {
+      return false;
+    }
+    Long location = this.ownViaLocations.get(viaId);
+    return location != null && location == packLocation(x, y);
+  }
+
+  private static long packLocation(int x, int y) {
+    return ((long) x << 32) | (y & 0xffffffffL);
   }
 
   /** Changes the default trace half-width used for routing on the input layer. */

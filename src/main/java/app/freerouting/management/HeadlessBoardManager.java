@@ -3,6 +3,9 @@ package app.freerouting.management;
 import static app.freerouting.util.gson.GsonProvider.GSON;
 
 import app.freerouting.analytics.FRAnalytics;
+import app.freerouting.autoroute.plane.PourFillModel;
+import app.freerouting.autoroute.plane.ThermalSpokeReservations;
+import app.freerouting.autoroute.raster.RasterRescueRouter;
 import app.freerouting.board.facade.RoutingBoard;
 import app.freerouting.board.model.items.ComponentOutline;
 import app.freerouting.board.model.items.Item;
@@ -22,15 +25,19 @@ import app.freerouting.core.scoring.BoardStatistics;
 import app.freerouting.datastructures.IdGenerator;
 import app.freerouting.drc.ClearanceViolation;
 import app.freerouting.geometry.planar.IntBox;
+import app.freerouting.geometry.planar.IntPoint;
 import app.freerouting.geometry.planar.Point;
 import app.freerouting.geometry.planar.PolylineShape;
 import app.freerouting.gui.workspace.WorkspaceSettings;
 import app.freerouting.gui.workspace.session.InteractiveActionThread;
 import app.freerouting.io.BoardReadResult;
 import app.freerouting.io.FileFormat;
+import app.freerouting.io.kicad.KiCadBoardInfo;
 import app.freerouting.io.kicad.KiCadDesignRules;
 import app.freerouting.io.kicad.KiCadDesignRulesTranslator;
 import app.freerouting.io.kicad.KiCadJsonReader;
+import app.freerouting.io.kicad.KiCadNetTies;
+import app.freerouting.io.kicad.KiCadPourSettings;
 import app.freerouting.io.specctra.DsnReadOptions;
 import app.freerouting.io.specctra.DsnReader;
 import app.freerouting.io.specctra.DsnWriter;
@@ -43,6 +50,8 @@ import app.freerouting.rules.DefaultItemClearanceClasses;
 import app.freerouting.rules.DifferentialPairDetector;
 import app.freerouting.rules.MeanderPatternType;
 import app.freerouting.rules.NetMeanderConstraint;
+import app.freerouting.rules.PourRules;
+import app.freerouting.settings.RouterSettings;
 import app.freerouting.settings.sources.DefaultSettings;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -371,10 +380,14 @@ public class HeadlessBoardManager implements BoardManager {
     applyCopperToEdgeClearanceOverride();
     applyHoleClearanceOverride();
     applyHoleToHole();
+    applyMinTraceWidth();
+    applyPlaneModel();
     applyExactCopperOverride();
-    applyViaInPadAutoDetection();
+    applyViaInPadRules();
     applyPlaneNetsOverride();
     applyPlaneAsObstacleOverride();
+    applySmallPourObstacleOverride();
+    applyRescueSearchEngine();
     applyClearanceToleranceOverride();
     applyMeanderSettingsOverride();
   }
@@ -396,6 +409,82 @@ public class HeadlessBoardManager implements BoardManager {
         (int) Math.floor(this.board.communication.physicalToBoard(um, Unit.UM) + 0.5));
   }
 
+  /**
+   * Sets the narrowest trace the board allows (router.min_trace_width_um), which every narrowing of
+   * a trace (pin neckdown, micro-neckdown, necked retries, exit stubs) respects. The half width is
+   * rounded up, so a trace is never narrower than the minimum.
+   */
+  private void applyMinTraceWidth() {
+    if (this.board == null
+        || this.board.rules == null
+        || this.routingJob == null
+        || this.routingJob.routerSettings == null) {
+      return;
+    }
+    double um = this.routingJob.routerSettings.getMinTraceWidthUm();
+    if (um <= 0 || !Double.isFinite(um)) {
+      return;
+    }
+    this.board.rules.setMinAllowedTraceHalfWidth(
+        (int) Math.ceil(this.board.communication.physicalToBoard(um / 2.0, Unit.UM)));
+  }
+
+  /**
+   * Selects the pour connectivity model (router.plane_model). The KiCad model takes the zone
+   * settings, pad overrides and fill obstacles of the job's .kicad_board.json, if it has one.
+   */
+  private void applyPlaneModel() {
+    if (this.board == null
+        || this.board.rules == null
+        || this.routingJob == null
+        || this.routingJob.routerSettings == null) {
+      return;
+    }
+    if (!"kicad".equals(this.routingJob.routerSettings.getPlaneModel())) {
+      this.board.rules.setPourRules(null);
+      return;
+    }
+    KiCadBoardInfo info = this.routingJob.kicadBoardInfo;
+    PourRules rules = new PourRules(info != null && !info.zones().isEmpty());
+    if (info != null) {
+      KiCadPourSettings.Result result = KiCadPourSettings.apply(this.board, info, rules);
+      for (String warning : result.warnings()) {
+        this.routingJob.logWarning("KiCad pour model: " + warning);
+      }
+      this.routingJob.logInfo(result.summary(info.sourceName()));
+    } else {
+      this.routingJob.logInfo(
+          "KiCad pour model without a .kicad_board.json: pours use default fill settings.");
+    }
+    this.board.rules.setPourRules(rules);
+    boolean onGpu = PourFillModel.useGpu(this.routingJob.routerSettings.getGpuAcceleration());
+    this.routingJob.logInfo("KiCad pour model fill runs on the " + (onGpu ? "GPU." : "CPU."));
+    ThermalSpokeReservations.Result spokes = ThermalSpokeReservations.apply(this.board);
+    if (spokes.kept() > 0 || spokes.passedOver() > 0) {
+      this.routingJob.logInfo(
+          "KiCad pour model: "
+              + spokes.kept()
+              + " thermal relief spoke(s) kept clear of other nets' traces and vias, "
+              + spokes.passedOver()
+              + " passed over (other nets' copper already within their clearance).");
+    }
+  }
+
+  /**
+   * Inserts the copper of the design's net ties from the job's .kicad_board.json as obstacle areas
+   * of the nets they join (see {@link KiCadNetTies}).
+   */
+  private void applyKiCadNetTies() {
+    if (this.board == null || this.routingJob == null) {
+      return;
+    }
+    int inserted = KiCadNetTies.apply(this.board, this.routingJob.kicadBoardInfo);
+    if (inserted > 0) {
+      this.routingJob.logInfo(
+          "KiCad net ties: " + inserted + " copper area(s) inserted for the nets they join.");
+    }
+  }
+
   private void applyExactCopperOverride() {
     if (this.board == null
         || this.board.rules == null
@@ -407,58 +496,59 @@ public class HeadlessBoardManager implements BoardManager {
     this.board.rules.setExactCopper(this.routingJob.routerSettings.exactCopper);
   }
 
-  private void applyViaInPadAutoDetection() {
+  /**
+   * Applies the via-in-pad settings, and records the vias the board came with. Where one of those
+   * shares copper with an SMD pad of its own net, the contact is the board author's: it stays
+   * allowed whatever the settings, so the design rule check does not report it. Those vias do not
+   * decide the settings: new vias go in or against SMD pads only under {@code
+   * router.autorouter.via_in_pad} or {@code router.autorouter.via_touching_pad}, which are off
+   * unless set. A via in a pad needs a fabrication process (filled and capped vias) that a few vias
+   * of the board do not show: a single ground fanout via that landed on a capacitor pad allowed
+   * vias in the pads of every net.
+   */
+  private void applyViaInPadRules() {
     if (this.board == null || this.routingJob == null || this.routingJob.routerSettings == null) {
       return;
     }
     if (this.routingJob.routerSettings.autorouter == null) {
       this.routingJob.routerSettings.autorouter = new app.freerouting.settings.AutorouterSettings();
     }
-    Boolean viaInPad = this.routingJob.routerSettings.autorouter.viaInPad;
-    Boolean viaTouchingPad = this.routingJob.routerSettings.autorouter.viaTouchingPad;
-    if (viaInPad == null || viaTouchingPad == null) {
-      boolean inPadDetected = false;
-      boolean touchingDetected = false;
-      for (app.freerouting.board.model.items.Via via : this.board.getVias()) {
-        if (!inPadDetected
-            && app.freerouting.board.actions.ForcedViaInserter.holeInSmdPad(
-                this.board, via.getPadstack(), via.getCenter(), via.netNumbers)) {
-          inPadDetected = true;
-          touchingDetected = true;
-          break;
-        }
-        if (!touchingDetected
-            && app.freerouting.board.actions.ForcedViaInserter.crowdsOwnPad(
-                this.board,
-                via.getPadstack(),
-                via.clearanceClassIndex(),
-                via.getCenter(),
-                via.netNumbers != null && via.netNumbers.length > 0 ? via.netNumbers[0] : 0)) {
-          touchingDetected = true;
-        }
+    app.freerouting.settings.AutorouterSettings autorouter =
+        this.routingJob.routerSettings.autorouter;
+    int onOwnPads = 0;
+    for (app.freerouting.board.model.items.Via via : this.board.getVias()) {
+      if (via.getCenter() instanceof IntPoint center) {
+        this.board.rules.addOwnVia(via.getId(), center.x, center.y);
       }
-      if (viaInPad == null) {
-        if (inPadDetected && !Boolean.FALSE.equals(viaTouchingPad)) {
-          this.routingJob.routerSettings.autorouter.viaInPad = true;
-          if (viaTouchingPad == null) {
-            this.routingJob.routerSettings.autorouter.viaTouchingPad = true;
-          }
-          FRLogger.info("The board's own vias decide: router.autorouter.via_in_pad = true.");
-        } else if (touchingDetected && viaTouchingPad == null) {
-          this.routingJob.routerSettings.autorouter.viaInPad = false;
-          this.routingJob.routerSettings.autorouter.viaTouchingPad = true;
-          FRLogger.info("The board's own vias decide: router.autorouter.via_touching_pad = true.");
-        } else {
-          this.routingJob.routerSettings.autorouter.viaInPad = false;
-        }
-      }
-      if (this.routingJob.routerSettings.autorouter.viaTouchingPad == null) {
-        this.routingJob.routerSettings.autorouter.viaTouchingPad = touchingDetected;
+      if (app.freerouting.board.actions.ForcedViaInserter.holeInSmdPad(
+              this.board, via.getPadstack(), via.getCenter(), via.netNumbers)
+          || app.freerouting.board.actions.ForcedViaInserter.crowdsOwnPad(
+              this.board,
+              via.getPadstack(),
+              via.clearanceClassIndex(),
+              via.getCenter(),
+              via.netNumbers != null && via.netNumbers.length > 0 ? via.netNumbers[0] : 0)) {
+        onOwnPads++;
       }
     }
-    this.board.rules.setViaInPad(
-        Boolean.TRUE.equals(this.routingJob.routerSettings.autorouter.viaInPad),
-        Boolean.TRUE.equals(this.routingJob.routerSettings.autorouter.viaTouchingPad));
+    if (autorouter.viaInPad == null) {
+      autorouter.viaInPad = false;
+    }
+    if (autorouter.viaTouchingPad == null) {
+      autorouter.viaTouchingPad = false;
+    }
+    if (onOwnPads > 0) {
+      FRLogger.info(
+          onOwnPads
+              + " of the board's own vias share copper with an SMD pad of their own net; they stay"
+              + " as they are. New vias go in or against SMD pads only with"
+              + " router.autorouter.via_in_pad or router.autorouter.via_touching_pad (now "
+              + autorouter.viaInPad
+              + " and "
+              + autorouter.viaTouchingPad
+              + ").");
+    }
+    this.board.rules.setViaInPad(autorouter.viaInPad, autorouter.viaTouchingPad);
   }
 
   /**
@@ -472,7 +562,7 @@ public class HeadlessBoardManager implements BoardManager {
       return;
     }
     KiCadDesignRulesTranslator.Result result =
-        KiCadDesignRulesTranslator.apply(this.board, designRules);
+        KiCadDesignRulesTranslator.apply(this.board, designRules, this.routingJob.kicadBoardInfo);
     for (String warning : result.warnings()) {
       this.routingJob.logWarning("KiCad design rules: " + warning);
     }
@@ -731,6 +821,63 @@ public class HeadlessBoardManager implements BoardManager {
     boolean asObstacle = this.routingJob.routerSettings.planeAsObstacle;
     this.board.changePlaneAsObstacle(asObstacle);
     FRLogger.debug("Applied plane_as_obstacle override: " + asObstacle);
+  }
+
+  /**
+   * Runs the raster rescue search on the GPU when GPU acceleration is on and the GPU library has it
+   * (router.gpu_acceleration, router.autorouter.raster_rescue).
+   */
+  private void applyRescueSearchEngine() {
+    if (this.routingJob == null || this.routingJob.routerSettings == null) {
+      return;
+    }
+    RouterSettings settings = this.routingJob.routerSettings;
+    if (settings.autorouter == null || !Boolean.TRUE.equals(settings.autorouter.rasterRescue)) {
+      return;
+    }
+    boolean onGpu = RasterRescueRouter.useGpu(settings.getGpuAcceleration());
+    this.routingJob.logInfo("Raster rescue search runs on the " + (onGpu ? "GPU." : "CPU."));
+  }
+
+  /**
+   * Makes the small copper pours obstacles for other nets (router.small_pour_obstacle_percent). A
+   * small pour is a copper shape of its net (such as a supply path), not a fill: traces of other
+   * nets that cross it split it into islands that the router must then reconnect, which hand routes
+   * never do.
+   */
+  private void applySmallPourObstacleOverride() {
+    if (this.board == null
+        || this.routingJob == null
+        || this.routingJob.routerSettings == null
+        || this.routingJob.routerSettings.smallPourObstaclePercent == null
+        || this.routingJob.routerSettings.smallPourObstaclePercent <= 0) {
+      return;
+    }
+    double percent = this.routingJob.routerSettings.smallPourObstaclePercent;
+    var outline = this.board.getOutline();
+    var box = outline != null ? outline.boundingBox() : this.board.getBoundingBox();
+    double boardArea = (double) box.width() * box.height();
+    if (boardArea <= 0) {
+      return;
+    }
+    int changed = 0;
+    for (app.freerouting.board.model.items.Item item : this.board.getItems()) {
+      if (item instanceof app.freerouting.board.model.items.ConductionArea area
+          && !area.getIsObstacle()
+          && this.board.layerStructure.layers[area.getLayer()].isSignal
+          && 100.0 * area.getArea().getBorder().area() / boardArea < percent) {
+        area.setIsObstacle(true);
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      this.board.searchTreeManager.reinsertTreeItems();
+      this.routingJob.logInfo(
+          changed
+              + " copper pour(s) smaller than "
+              + percent
+              + "% of the board are obstacles for other nets.");
+    }
   }
 
   private void applyClearanceToleranceOverride() {
@@ -1069,13 +1216,18 @@ public class HeadlessBoardManager implements BoardManager {
       this.routingJob.routerSettings.applyBoardSpecificOptimizations(this.board);
       this.routingJob.routerSettings.applyNetClassExclusions(this.board);
       applyKiCadDesignRules();
+      applyKiCadNetTies();
       applyCopperToEdgeClearanceOverride();
       applyHoleClearanceOverride();
       applyHoleToHole();
+      applyMinTraceWidth();
+      applyPlaneModel();
       applyExactCopperOverride();
-      applyViaInPadAutoDetection();
+      applyViaInPadRules();
       applyPlaneNetsOverride();
       applyPlaneAsObstacleOverride();
+      applySmallPourObstacleOverride();
+      applyRescueSearchEngine();
       applyClearanceToleranceOverride();
       applyMeanderSettingsOverride();
     }

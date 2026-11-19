@@ -79,6 +79,15 @@ final class AutorouteConnectionRouter {
     return router.board.planeEscapeObstacles(pin, netNo, connectedSet, destinations);
   }
 
+  /**
+   * Whether a pour cannot be a destination: it has split into islands, and the model does not tell
+   * which island a point is on. With the KiCad pour model a split pour stays a destination, because
+   * the maze search lands only on the kept copper of islands that the start does not reach.
+   */
+  private static boolean isUntargetablePlane(Item item) {
+    return item instanceof ConductionArea ca && ca.isFractured() && !ca.walksByIsland();
+  }
+
   private static double boxGap(IntBox a, IntBox b) {
     double dx = Math.max(0, Math.max(b.ll.x - a.ur.x, a.ll.x - b.ur.x));
     double dy = Math.max(0, Math.max(b.ll.y - a.ur.y, a.ll.y - b.ur.y));
@@ -158,7 +167,7 @@ final class AutorouteConnectionRouter {
         routeDestSet = unconnectedSet;
         if (planeOnly) {
           Set<Item> planes = router.board.powerLayerPlanes(unconnectedSet);
-          planes.removeIf(p -> p instanceof ConductionArea ca && ca.isFractured());
+          planes.removeIf(AutorouteConnectionRouter::isUntargetablePlane);
           if (!planes.isEmpty()) {
             addSharablePads(item, routeNetNo, planes);
             routeDestSet = planes;
@@ -177,7 +186,7 @@ final class AutorouteConnectionRouter {
         }
         Set<Item> filteredDestSet = new TreeSet<>();
         for (Item it : routeDestSet) {
-          if (!(it instanceof ConductionArea ca && ca.isFractured())) {
+          if (!isUntargetablePlane(it)) {
             filteredDestSet.add(it);
           }
         }

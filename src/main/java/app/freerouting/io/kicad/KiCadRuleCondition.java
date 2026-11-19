@@ -80,6 +80,9 @@ public final class KiCadRuleCondition {
    * @param padNumber the number of a pad, else null
    * @param smd for a pad, true if it has copper on a single layer (KiCad {@code SMD} pad; an edge
    *     connector pad cannot be told apart in a Specctra design and is seen as one too)
+   * @param courtyards the references, in lower case, of the footprints whose principal courtyard
+   *     the item intersects; null if that is not known (an item the router may still place
+   *     anywhere, or a board without courtyards)
    */
   public record Item(
       ItemType type,
@@ -87,12 +90,29 @@ public final class KiCadRuleCondition {
       String netClass,
       String footprint,
       String padNumber,
-      boolean smd) {}
+      boolean smd,
+      Set<String> courtyards) {
+
+    /** An item whose courtyards are not known. */
+    public Item(
+        ItemType type,
+        String netName,
+        String netClass,
+        String footprint,
+        String padNumber,
+        boolean smd) {
+      this(type, netName, netClass, footprint, padNumber, smd, null);
+    }
+  }
 
   private static final Set<String> PROPERTIES =
       Set.of("netclass", "netname", "type", "pad_type", "reference", "parent", "pad_number");
   private static final Set<String> FUNCTIONS =
-      Set.of("memberoffootprint", "hasnetclass", "isplated");
+      Set.of(
+          "memberoffootprint", "hasnetclass", "isplated", "intersectscourtyard", "insidecourtyard");
+
+  private static final Pattern COURTYARD_CALL =
+      Pattern.compile("(?i)\\b(?:intersects|inside)courtyard\\s*\\(");
 
   private final String expression;
   private final Node root;
@@ -123,6 +143,14 @@ public final class KiCadRuleCondition {
   /** The text of the condition. */
   public String expression() {
     return expression;
+  }
+
+  /**
+   * True if the condition asks whether an item intersects a footprint courtyard: that is known only
+   * for pads, and only when the courtyards of the board are given.
+   */
+  public boolean usesCourtyards() {
+    return COURTYARD_CALL.matcher(expression).find();
   }
 
   /** The parts of the condition that always evaluate to {@link Tri#UNKNOWN}, for warnings. */
@@ -422,6 +450,16 @@ public final class KiCadRuleCondition {
               yield Tri.of(found);
             }
             case "isplated" -> Tri.of(item.type() == ItemType.VIA || (pad && !item.smd()));
+            case "intersectscourtyard", "insidecourtyard" -> {
+              if (arg.startsWith("${") || item.courtyards() == null) {
+                yield Tri.UNKNOWN; // component class selector, or a place not known yet
+              }
+              boolean found = false;
+              for (String reference : item.courtyards()) {
+                found |= matches(arg, reference);
+              }
+              yield Tri.of(found);
+            }
             default -> Tri.UNKNOWN;
           });
     }
@@ -430,7 +468,9 @@ public final class KiCadRuleCondition {
     public void collectUnsupported(List<String> out) {
       if (!FUNCTIONS.contains(name)) {
         out.add("'" + text + "' (function not known to Freerouting)");
-      } else if ("memberoffootprint".equals(name)
+      } else if (("memberoffootprint".equals(name)
+              || "intersectscourtyard".equals(name)
+              || "insidecourtyard".equals(name))
           && !args.isEmpty()
           && args.getFirst().startsWith("${")) {
         out.add("'" + text + "' (component class selector)");

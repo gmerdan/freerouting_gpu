@@ -34,6 +34,19 @@ public final class FoundConnectionInserter {
   private IntPoint lastCorner;
   private IntPoint firstCorner;
 
+  /** Why the last insertion on this thread failed (diagnostics only). */
+  private static final ThreadLocal<String> FAILURE = new ThreadLocal<>();
+
+  /** Why the last insertion on this thread failed, or null if it succeeded. */
+  public static String lastFailure() {
+    return FAILURE.get();
+  }
+
+  private static FoundConnectionInserter fail(String reason) {
+    FAILURE.set(reason);
+    return null;
+  }
+
   /** Creates a new instance of FoundConnectionInserter. */
   private FoundConnectionInserter(RoutingBoard board, AutorouteControl ctrl) {
     this.board = board;
@@ -46,8 +59,9 @@ public final class FoundConnectionInserter {
    */
   public static FoundConnectionInserter getInstance(
       FoundConnectionLocator connection, RoutingBoard board, AutorouteControl ctrl) {
+    FAILURE.remove();
     if (connection == null || connection.connectionItems == null) {
-      return null;
+      return fail("no connection items");
     }
     PlannedConnection.Segment[] segments =
         new PlannedConnection.Segment[connection.connectionItems.size()];
@@ -83,7 +97,7 @@ public final class FoundConnectionInserter {
         || startLayer >= board.getLayerCount()
         || targetLayer < 0
         || targetLayer >= board.getLayerCount()) {
-      return null;
+      return fail("the planned connection is not continuous");
     }
     FoundConnectionInserter newInstance = new FoundConnectionInserter(board, ctrl);
     PlannedConnection.Segment lastSegment = segments[segments.length - 1];
@@ -93,7 +107,10 @@ public final class FoundConnectionInserter {
     TerminalAnchor targetAnchor =
         newInstance.captureTerminal(targetItem, segments[0].corners[0], targetLayer, ctrl.isFanout);
     if (startAnchor == null || targetAnchor == null) {
-      return null;
+      return fail(
+          startAnchor == null
+              ? "the start terminal was not found"
+              : "the end terminal was not found");
     }
     int currentLayer = targetLayer;
     for (PlannedConnection.Segment currentNewItem : segments) {
@@ -116,15 +133,21 @@ public final class FoundConnectionInserter {
                 + formatPoint(endCorner));
       }
       if (!newInstance.insertVia(currentNewItem.corners[0], currentLayer, currentNewItem.layer)) {
-        return null;
+        return fail(
+            "a via between layers "
+                + currentLayer
+                + " and "
+                + currentNewItem.layer
+                + " did not fit");
       }
       currentLayer = currentNewItem.layer;
       if (!newInstance.insertTrace(currentNewItem)) {
-        return null;
+        return fail("a trace on layer " + currentNewItem.layer + " did not fit");
       }
     }
     if (!newInstance.insertVia(newInstance.lastCorner, currentLayer, startLayer)) {
-      return null;
+      return fail(
+          "the last via between layers " + currentLayer + " and " + startLayer + " did not fit");
     }
     if (targetItem instanceof PolylineTrace toTrace
         && !board.connectToTrace(
@@ -132,7 +155,7 @@ public final class FoundConnectionInserter {
             toTrace,
             ctrl.traceHalfWidth[targetLayer],
             ctrl.traceClearanceClassIndex)) {
-      return null;
+      return fail("the end could not be joined to its trace");
     }
     if (startItem instanceof PolylineTrace toTrace
         && !board.connectToTrace(
@@ -140,7 +163,7 @@ public final class FoundConnectionInserter {
             toTrace,
             ctrl.traceHalfWidth[startLayer],
             ctrl.traceClearanceClassIndex)) {
-      return null;
+      return fail("the start could not be joined to its trace");
     }
 
     // A new bridge can look like a tail until its exact endpoint attachments are complete.
@@ -156,7 +179,7 @@ public final class FoundConnectionInserter {
           "Inserted copper does not connect both terminal components",
           "Net #" + ctrl.netNumber,
           new Point[] {startAnchor.point(), targetAnchor.point()});
-      return null;
+      return fail("the inserted copper does not connect both terminals");
     }
     return newInstance;
   }

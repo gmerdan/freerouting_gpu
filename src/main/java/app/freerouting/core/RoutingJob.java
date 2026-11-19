@@ -7,6 +7,7 @@ import app.freerouting.core.events.RoutingJobUpdatedEvent;
 import app.freerouting.core.events.RoutingJobUpdatedEventListener;
 import app.freerouting.core.results.RoutingResultManifest;
 import app.freerouting.io.FileFormat;
+import app.freerouting.io.kicad.KiCadBoardInfo;
 import app.freerouting.io.kicad.KiCadDesignRules;
 import app.freerouting.logger.FRLogger;
 import app.freerouting.logger.LogEntry;
@@ -115,6 +116,12 @@ public class RoutingJob implements Serializable, Comparable<RoutingJob> {
    * loaded. Null if there are none.
    */
   public transient KiCadDesignRules kicadDesignRules;
+
+  /**
+   * What the KiCad board adds to the design (.kicad_board.json: the footprint courtyards). Null if
+   * not given.
+   */
+  public transient KiCadBoardInfo kicadBoardInfo;
 
   @SerializedName("initial_session")
   @Schema(description = "Details of the initial session (.ses or .json) file to import")
@@ -386,6 +393,34 @@ public class RoutingJob implements Serializable, Comparable<RoutingJob> {
       String reason = e instanceof NoSuchFileException ? "file not found" : e.getMessage();
       String message = "Couldn't read the KiCad design rules file '" + path + "': " + reason;
       FRLogger.error(message, null);
+      return false;
+    }
+  }
+
+  /**
+   * Reads the KiCad board information (.kicad_board.json) of this job when explicitly provided.
+   *
+   * @param explicitFile the .kicad_board.json given with the design, or null
+   * @return false if {@code explicitFile} cannot be read
+   */
+  public boolean loadKiCadBoardInfo(String explicitFile) {
+    if (explicitFile == null) {
+      return true;
+    }
+    Path path = Path.of(explicitFile);
+    try {
+      this.kicadBoardInfo = KiCadBoardInfo.read(path);
+      FRLogger.info(
+          "Using the KiCad board information of '"
+              + path
+              + "' ("
+              + this.kicadBoardInfo.courtyards().size()
+              + " courtyards).");
+      return true;
+    } catch (IOException | IllegalArgumentException e) {
+      String reason = e instanceof NoSuchFileException ? "file not found" : e.getMessage();
+      FRLogger.error(
+          "Couldn't read the KiCad board information file '" + path + "': " + reason, null);
       return false;
     }
   }

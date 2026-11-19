@@ -117,6 +117,10 @@
       "serializable": true
     },
     {
+      "type": "app.freerouting.board.model.items.ConnectedWalk",
+      "serializable": true
+    },
+    {
       "type": "app.freerouting.board.model.items.DrillItem",
       "serializable": true
     },
@@ -138,6 +142,10 @@
     },
     {
       "type": "app.freerouting.board.model.items.Trace",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.board.model.items.ThermalSpokeArea",
       "serializable": true
     },
     {
@@ -1020,6 +1028,30 @@
     },
     {
       "type": "app.freerouting.rules.Nets",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.rules.PourRules",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.rules.PourRules$FillObstacle",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.rules.PourRules$ObstacleKind",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.rules.PourRules$PadOverride",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.rules.PourSettings",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.rules.PourSettings$Connection",
       "serializable": true
     },
     {

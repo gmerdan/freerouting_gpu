@@ -4,6 +4,7 @@ import app.freerouting.board.facade.BasicBoard;
 import app.freerouting.board.model.items.ConductionArea;
 import app.freerouting.board.model.items.Item;
 import app.freerouting.board.model.items.Pin;
+import app.freerouting.board.model.items.ThermalSpokeArea;
 import app.freerouting.board.model.items.Trace;
 import app.freerouting.board.model.items.Via;
 import app.freerouting.board.model.structure.Component;
@@ -54,6 +55,9 @@ public class DesignRulesChecker {
   /**
    * Collects all clearance violations on the board.
    *
+   * <p>A {@link ThermalSpokeArea} is left out: it is the router's own reservation of a thermal
+   * spoke, not copper and not a rule of the design, and the EDA tool never sees it.
+   *
    * @return Collection of all clearance violations found
    */
   public Collection<ClearanceViolation> getAllClearanceViolations() {
@@ -63,12 +67,15 @@ public class DesignRulesChecker {
     // Iterate through all items on the board
     Collection<Item> items = board.getItems();
     for (Item item : items) {
-      if (item != null) {
+      if (item != null && !(item instanceof ThermalSpokeArea)) {
         // Get clearance violations for this item
         Collection<ClearanceViolation> itemViolations = item.clearanceViolations();
 
         // Deduplicate violations - A-B and B-A are the same violation
         for (ClearanceViolation violation : itemViolations) {
+          if (violation.secondItem instanceof ThermalSpokeArea) {
+            continue;
+          }
           int id1 = violation.firstItem.getId();
           int id2 = violation.secondItem.getId();
 
@@ -158,11 +165,9 @@ public class DesignRulesChecker {
     // Check for dangling traces - traces with unconnected ends
     for (Item item : board.getItems()) {
       if (item instanceof Trace trace) {
-        Collection<Item> startContacts = trace.getStartContacts();
-        Collection<Item> endContacts = trace.getEndContacts();
-
-        // A trace is dangling if either its start or end has no contacts
-        if (startContacts.isEmpty() || endContacts.isEmpty()) {
+        // A trace is dangling if nothing connects its start or its end (a pour only where its
+        // fill reaches the end point)
+        if (!trace.isEndConnected(true) || !trace.isEndConnected(false)) {
           // Only add if not already in the list
           if (!unconnectedItems.stream().anyMatch(ui -> ui.firstItem == trace)) {
             unconnectedItems.add(new UnconnectedItems(trace, null, "track_dangling"));

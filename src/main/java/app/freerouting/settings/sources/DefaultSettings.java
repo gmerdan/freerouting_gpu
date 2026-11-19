@@ -201,6 +201,8 @@ public class DefaultSettings implements SettingsSource {
     settings.autorouter.ignoreNetClasses = new String[0];
     settings.autorouter.startNecked = true;
     settings.autorouter.fallbackStrategies = DEFAULT_FALLBACK_STRATEGIES;
+    settings.autorouter.parallelFallbacks = false;
+    settings.autorouter.rasterRescue = false;
     settings.autorouter.exploreFallbackStrategies = DEFAULT_EXPLORE_FALLBACK_STRATEGIES;
     settings.autorouter.smdNetViaCostFactor = DEFAULT_SMD_NET_VIA_COST_FACTOR;
     settings.autorouter.residualRepairMaxOpen = 4;
@@ -222,7 +224,11 @@ public class DefaultSettings implements SettingsSource {
     settings.meanderSingleSided = DEFAULT_MEANDER_SINGLE_SIDED;
     settings.planeNets = new String[0];
     settings.planeAsObstacle = false;
+    settings.smallPourObstaclePercent = 0.0;
     settings.neckWidthUm = DEFAULT_NECK_WIDTH_UM;
+    settings.minTraceWidthUm = 0.0;
+    settings.planeModel = "legacy";
+    settings.gpuAcceleration = false;
     settings.exactCopper = true;
     settings.strictDrc = false;
     settings.fixKicadFootprints = false;

@@ -152,6 +152,27 @@ class DanglingCopperTest {
   }
 
   @Test
+  void traceEndingOnPadOffItsCentreStays() {
+    int n1 = net("N1");
+    // B-1 is a circle of radius 300 around (17000, 3000): the end lies on its copper.
+    PolylineTrace joining = trace(0, n1, FixedState.UNFIXED, centre("A"), p(16800, 3000));
+    assertTrue(joining.isTail(), "Freerouting connects a pad only at its centre");
+    board.setPourEndsByFill(true);
+    assertTrue(joining.isEndConnected(false), "KiCad connects it anywhere on the pad");
+    assertFalse(joining.isTail());
+    board.setPourEndsByFill(false);
+
+    assertNull(DanglingCopper.remove(board, "the test"));
+
+    assertTrue(joining.isOnTheBoard());
+    // Off the pad, the end dangles.
+    PolylineTrace beside = trace(0, n1, FixedState.UNFIXED, centre("A"), p(16600, 3400));
+    board.setPourEndsByFill(true);
+    assertFalse(beside.isEndConnected(false));
+    board.setPourEndsByFill(false);
+  }
+
+  @Test
   void fixedCopperStays() {
     int n1 = net("N1");
     PolylineTrace placed = trace(0, n1, FixedState.USER_FIXED, centre("A"), p(8000, 5000));

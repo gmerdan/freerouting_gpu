@@ -228,6 +228,7 @@ public class RoutingJobSchedulerActionThread extends StoppableThread {
               + ", finished at UTC: "
               + job.finishedAt.toString()
               + ").");
+      job.logInfo(app.freerouting.autoroute.plane.PlaneConnectivityStats.summary());
 
       JobLifecycleStatus lifecycleStatus =
           switch (job.state) {

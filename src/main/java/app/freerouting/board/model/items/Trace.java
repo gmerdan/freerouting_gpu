@@ -21,7 +21,6 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -341,10 +340,58 @@ public abstract class Trace extends Item implements Connectable, Serializable {
     return !isUserFixed() && (this.netCount() > 0);
   }
 
-  /** Returns true if an endpoint dangles, including traces with unsplit interior junctions. */
+  /**
+   * Returns true if an endpoint dangles, including traces with unsplit interior junctions. While
+   * the board tests ends as KiCad does ({@link BasicBoard#pourEndsByFill}), an end that touches
+   * only pours their fill does not reach dangles too, and an end on a pad of the trace's net
+   * connects anywhere on the pad's copper (see {@link #isEndConnected}).
+   */
   @Override
   public boolean isTail() {
+    if (board != null && board.pourEndsByFill()) {
+      return !isEndConnected(true) || !isEndConnected(false);
+    }
     return getStartContacts().isEmpty() || getEndContacts().isEmpty();
+  }
+
+  /**
+   * Whether something connects this trace at its start or end, as KiCad tests a track's end: an
+   * item with a connection point there, a pour whose fill reaches the end point, or a pad or via of
+   * the trace's net whose copper the end lies on. A pour touches a trace wherever the end lies
+   * inside its outline, but with the KiCad pour model only its fill connects ({@link
+   * ConductionArea#fillsEnd}).
+   *
+   * @param start the start of the trace, else its end
+   */
+  public boolean isEndConnected(boolean start) {
+    for (Item contact : start ? getStartContacts() : getEndContacts()) {
+      if (!(contact instanceof ConductionArea pour) || pour.fillsEnd(this, start)) {
+        return true;
+      }
+    }
+    return liesOnPad(start ? firstCorner() : lastCorner());
+  }
+
+  /**
+   * Whether the point lies on the copper of a pad or via of this trace's net on its layer. KiCad
+   * connects a track whose end lies anywhere on a pad, where Freerouting connects it only at the
+   * pad's center.
+   */
+  private boolean liesOnPad(Point point) {
+    if (point == null) {
+      return false;
+    }
+    for (SearchTreeObject object :
+        board.overlappingObjects(TileShape.getInstance(point), this.layer)) {
+      if (object instanceof DrillItem drill
+          && drill.sharesNet(this)
+          && drill.isOnLayer(this.layer)
+          && drill.getShapeOnLayer(this.layer) != null
+          && drill.getShapeOnLayer(this.layer).contains(point)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Returns whether another trace endpoint or drill center contacts this trace's interior. */
@@ -373,12 +420,21 @@ public abstract class Trace extends Item implements Connectable, Serializable {
     return !isPlaneEscapeObstacle() && this.containsNet(netNumber);
   }
 
-  /** Looks, if this trace is connected to the same object at its start and its end point. */
+  /**
+   * Looks, if this trace is connected to the same object at its start and its end point. A pour
+   * touching both ends connects them only if its fill joins them (KiCad pour model).
+   */
   @Override
   public boolean isOverlap() {
     Set<Item> startContacts = this.getStartContacts();
     Set<Item> endContacts = this.getEndContacts();
-    return !Collections.disjoint(startContacts, endContacts);
+    for (Item contact : startContacts) {
+      if (endContacts.contains(contact)
+          && (!(contact instanceof ConductionArea pour) || pour.joinsEnds(this))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -442,7 +498,14 @@ public abstract class Trace extends Item implements Connectable, Serializable {
       }
       return true;
     }
-    Collection<Item> startContacts = this.getStartContacts();
+    Collection<Item> startContacts = new ArrayList<>(this.getStartContacts());
+    // A pour whose fill does not reach the start is no start contact (KiCad pour model): the walk
+    // may still enter it from elsewhere.
+    startContacts.removeIf(
+        contact ->
+            contact instanceof ConductionArea pour
+                && pour.walksByIsland()
+                && pour.islandsAtEnd(this, true).isEmpty());
     // a cycle exists if through expanding the start contact we reach
     // this trace again via an end contact
     // make sure, that all direct neighbours are

@@ -86,11 +86,22 @@ final class RoutingFallbackRunner {
       bestAttempt = runContinuations(job, bestAttempt, automaticContinuations(job.routerSettings));
       continuedFrom = bestAttempt.board;
     }
-    for (RoutingFallback.Strategy strategy : alternatives) {
+    boolean parallel =
+        Boolean.TRUE.equals(job.routerSettings.autorouter.parallelFallbacks)
+            && alternatives.size() > 1;
+    List<Attempt> concurrent =
+        parallel && !stopped(job) && !bestAttempt.outcome.isCompleteAndClean()
+            ? runConcurrently(job, input, alternatives, inputBaseline)
+            : null;
+    for (int index = 0; index < alternatives.size(); index++) {
+      RoutingFallback.Strategy strategy = alternatives.get(index);
       if (stopped(job) || bestAttempt.outcome.isCompleteAndClean()) {
         break;
       }
-      Attempt attempt = runAttempt(job, input, strategy, false, inputBaseline);
+      Attempt attempt =
+          concurrent != null
+              ? replayed(job, strategy, concurrent.get(index))
+              : runAttempt(job, input, strategy, false, inputBaseline);
       if (attempt == null) {
         continue;
       }
@@ -211,6 +222,116 @@ final class RoutingFallbackRunner {
     job.board = bestAttempt.board;
     job.routerSettings = jobSettings;
     return bestAttempt.router;
+  }
+
+  /**
+   * Runs the alternatives at the same time, each with its own job, board and stop state. A
+   * fanout-only attempt stops after its fanout only if the default pass loop started on the same
+   * board; a repeat of another alternative is found afterwards, in order ({@link #replayed}), so
+   * the choice is the one the attempts would make one after the other.
+   */
+  private List<Attempt> runConcurrently(
+      RoutingJob job,
+      byte[] input,
+      List<RoutingFallback.Strategy> alternatives,
+      ClearanceBaseline inputBaseline) {
+    int workers = FallbackMemoryBudget.workers(alternatives.size());
+    job.logInfo(
+        "Routing fallback: running "
+            + alternatives.size()
+            + " alternatives on "
+            + workers
+            + " thread(s).");
+    java.util.Map<String, RoutingFallback.Outcome> knownStarts =
+        new LinkedHashMap<>(this.passLoopStarts);
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newFixedThreadPool(
+            workers,
+            runnable -> {
+              Thread thread = new Thread(runnable, "routing-fallback-attempt");
+              thread.setDaemon(true);
+              return thread;
+            });
+    try {
+      List<java.util.concurrent.Future<Attempt>> futures = new ArrayList<>();
+      for (RoutingFallback.Strategy strategy : alternatives) {
+        futures.add(
+            pool.submit(() -> runIsolated(job, input, strategy, inputBaseline, knownStarts)));
+      }
+      List<Attempt> results = new ArrayList<>();
+      for (java.util.concurrent.Future<Attempt> future : futures) {
+        try {
+          results.add(future.get());
+        } catch (java.util.concurrent.ExecutionException e) {
+          job.logError("Routing fallback attempt failed and was discarded.", e.getCause());
+          results.add(null);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          results.add(null);
+        }
+      }
+      return results;
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  private Attempt runIsolated(
+      RoutingJob job,
+      byte[] input,
+      RoutingFallback.Strategy strategy,
+      ClearanceBaseline inputBaseline,
+      java.util.Map<String, RoutingFallback.Outcome> knownStarts) {
+    RoutingBoard board = (RoutingBoard) BasicBoard.deserialize(input);
+    if (board.clearanceBaseline == null) {
+      board.clearanceBaseline = inputBaseline;
+    }
+    RouterSettings settings = job.routerSettings.clone();
+    strategy.apply(settings);
+    AttemptJob attemptJob = new AttemptJob(job, board, settings, strategy.name);
+    boolean removeUnconnectedVias = !settings.isFanoutEnabled();
+    BatchAutorouter router =
+        BatchAutorouter.createAttempt(attemptJob, board, settings, removeUnconnectedVias);
+    if (strategy.fanoutOnly) {
+      router.setRepeatsPassLoop(hash -> hash != null && knownStarts.containsKey(hash));
+    }
+    router.runBatchLoop();
+    RoutingFallback.Outcome outcome =
+        RoutingFallback.Outcome.of(strategy.name, attemptJob.board, job.routerSettings);
+    ClearanceBaseline baseline =
+        RoutingFallback.captureClearance(attemptJob.board, outcome.violations);
+    return new Attempt(outcome, attemptJob.board, router, baseline);
+  }
+
+  /**
+   * An attempt that ran concurrently, as the sequential loop would have it: a fanout-only attempt
+   * whose pass loop starts on a board an earlier attempt started on is a repeat, which the
+   * sequential loop stops after its fanout and reports with the earlier outcome.
+   */
+  private Attempt replayed(RoutingJob job, RoutingFallback.Strategy strategy, Attempt attempt) {
+    if (attempt == null) {
+      return null;
+    }
+    job.board = attempt.board;
+    String hash = attempt.router.passLoopStartHash;
+    if (strategy.fanoutOnly && hash != null) {
+      RoutingFallback.Outcome repeated = this.passLoopStarts.get(hash);
+      if (repeated != null) {
+        attempt.router.lastStopReason = BatchAutorouter.StopReason.REPEATED;
+        return new Attempt(
+            new RoutingFallback.Outcome(
+                strategy.name,
+                repeated.unrouted,
+                repeated.newOrChanged,
+                repeated.violations,
+                repeated.score,
+                repeated.designBlocked),
+            job.board,
+            attempt.router,
+            attempt.baseline);
+      }
+    }
+    return attempt;
   }
 
   private Attempt runContinuations(

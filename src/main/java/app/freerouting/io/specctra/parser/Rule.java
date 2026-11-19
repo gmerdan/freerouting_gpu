@@ -89,6 +89,11 @@ public abstract class Rule {
         if (nextToken == Keyword.OPEN_BRACKET) {
           break;
         }
+        if (nextToken == Keyword.SIGNAL || nextToken == Keyword.PCB_SCOPE) {
+          // A layer rule names layers, and the scanner reads a layer named "Signal" or "PCB" (in
+          // any case) as a reserved word.
+          nextToken = scanner.yytext();
+        }
         if (!(nextToken instanceof String)) {
 
           FRLogger.warn(

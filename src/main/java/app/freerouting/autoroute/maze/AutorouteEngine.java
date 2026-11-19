@@ -17,6 +17,7 @@ import app.freerouting.autoroute.path.FoundConnectionInserter;
 import app.freerouting.autoroute.path.FoundConnectionLocator;
 import app.freerouting.board.facade.RoutingBoard;
 import app.freerouting.board.model.items.Item;
+import app.freerouting.board.model.items.Pin;
 import app.freerouting.board.searchtree.SearchTreeObject;
 import app.freerouting.board.searchtree.ShapeSearchTree;
 import app.freerouting.datastructures.Stoppable;
@@ -30,15 +31,20 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /** Temporary autoroute data stored on the RoutingBoard. */
 public class AutorouteEngine {
 
   public static final int TRACE_WIDTH_TOLERANCE = 2;
+
+  /** Pins named in a failure message; further items are counted by kind. */
+  private static final int MAX_NAMED_PINS = 8;
 
   /**
    * The current search tree used in autorouting. It depends on the trac clearance class used in the
@@ -253,7 +259,9 @@ public class AutorouteEngine {
           AutorouteAttemptState.FAILED,
           "Failed to route connection between "
               + describeConnection(startSet, destSet)
-              + ", because the new connection could not be inserted.");
+              + ", because the new connection could not be inserted ("
+              + FoundConnectionInserter.lastFailure()
+              + ").");
     }
 
     return new AutorouteAttemptResult(AutorouteAttemptState.ROUTED);
@@ -297,9 +305,26 @@ public class AutorouteEngine {
   }
 
   private static String describeConnection(Set<Item> startSet, Set<Item> destSet) {
-    return String.join(", ", startSet.stream().map(Item::toString).toList())
-        + " and "
-        + String.join(", ", destSet.stream().map(Item::toString).toList());
+    return describeItems(startSet) + " and " + describeItems(destSet);
+  }
+
+  /** The first pins of a set by name (component-pin), the other items by kind and count. */
+  private static String describeItems(Set<Item> items) {
+    List<String> parts = new ArrayList<>();
+    Map<String, Integer> others = new TreeMap<>();
+    for (Item item : items) {
+      String component = item instanceof Pin pin ? pin.componentName() : null;
+      if (component != null && parts.size() < MAX_NAMED_PINS) {
+        parts.add(component + "-" + ((Pin) item).name());
+      } else {
+        String kind = component != null ? "more pins" : item.getClass().getSimpleName();
+        others.merge(kind.toLowerCase(Locale.ROOT), 1, Integer::sum);
+      }
+    }
+    for (Map.Entry<String, Integer> entry : others.entrySet()) {
+      parts.add(entry.getValue() + " " + entry.getKey());
+    }
+    return String.join(", ", parts);
   }
 
   /** Returns the net number of the current connection to route. */

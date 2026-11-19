@@ -97,6 +97,24 @@ public class AutorouterSettings implements Serializable, Cloneable {
   @Schema(description = "Comma-separated routing fallback strategies")
   public String fallbackStrategies;
 
+  /**
+   * Run the alternative fallback strategies at the same time, each on its own copy of the input
+   * board, then choose among their results in the configured order exactly as one after the other
+   * would. Changes the wall time, not the choice.
+   */
+  @SerializedName("parallel_fallbacks")
+  @Schema(description = "Run the fallback alternatives concurrently")
+  public Boolean parallelFallbacks;
+
+  /**
+   * Try again a connection that the shape-based router failed in an earlier pass, on a raster of
+   * the real clearances (a grid router): the path is inserted as traces and vias and kept only if
+   * it is free of clearance violations and connects.
+   */
+  @SerializedName("raster_rescue")
+  @Schema(description = "Retry failed connections with the raster (grid) router")
+  public Boolean rasterRescue;
+
   /** Erik Gavriluk (freerouting.net): fallback alternatives an exploration round runs. */
   @SerializedName("explore_fallback_strategies")
   @Schema(description = "Fallback alternatives an exploration round runs")
@@ -152,14 +170,17 @@ public class AutorouterSettings implements Serializable, Cloneable {
   @Schema(description = "Plane pads closer than this (edge to edge, µm) may share one via")
   public Double planeShareGapUm;
 
-  /** Erik Gavriluk (freerouting.net): allows vias directly in SMD component pads of their net. */
+  /**
+   * Erik Gavriluk (freerouting.net): allows vias directly in SMD component pads of their net. Off
+   * unless set: vias the board already has in its pads stay, but do not turn it on.
+   */
   @SerializedName("via_in_pad")
   @Schema(description = "Allows vias directly in SMD component pads of their own net")
   public Boolean viaInPad;
 
   /**
    * Erik Gavriluk (freerouting.net): allows vias touching SMD pads of their net with the drill hole
-   * outside.
+   * outside. Off unless set, like {@link #viaInPad}.
    */
   @SerializedName("via_touching_pad")
   @Schema(description = "Allows vias touching SMD pads of their own net with drill hole outside")

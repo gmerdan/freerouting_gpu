@@ -1087,7 +1087,15 @@ public final class Simplex extends TileShape implements Serializable {
           // and nextInnerDir, that is visible from next_inner_line
           boolean secondProjectionVisible = false;
           int tmpOuterLineNo = outerLineNo;
+          int linesTried = 0;
           while (!secondProjectionVisible) {
+            if (linesTried == outerSimplex.lines.length) {
+              // Every outer line was tried, and the search would go round them forever: the inner
+              // corner, rounded to the grid, lies just outside a sliver of an outer simplex.
+              currentDistance = Integer.MAX_VALUE;
+              break;
+            }
+            ++linesTried;
             if (tmpOuterLineNo == outerSimplex.lines.length - 1) {
               tmpOuterLineNo = 0;
             } else {

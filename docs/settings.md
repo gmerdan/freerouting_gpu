@@ -161,6 +161,16 @@ The primary way to configure Freerouting is through a JSON settings file. This f
     - **`max_threads`**: Stage-specific autorouter worker-thread limit. Canonical CLI is
       `--router.autorouter.max_threads`. Bounded by the global `--router.max_threads` ceiling.
       The autorouter stage currently runs single-threaded; this setting is reserved for future multi-threaded passes.
+    - **`parallel_fallbacks`**: Runs the alternative fallback strategies at the same time, each on
+      its own copy of the input board, then chooses among their results in the configured order
+      exactly as running them one after the other would. Changes the wall time, not the result. The
+      number of concurrent attempts is bounded by the processors and by the heap (each attempt
+      routes a whole board). Default is `false`. CLI: `--router.autorouter.parallel_fallbacks=true`.
+    - **`raster_rescue`**: Tries a connection that the router failed in an earlier pass once more
+      on a raster of the real clearances (a grid router): first at the net's trace width, then at
+      the neck width, in windows of 3, 12 and 40 mm around the connected copper. The path is
+      inserted as traces and vias and kept only if it has no clearance violation and connects.
+      Default is `false`. CLI: `--router.autorouter.raster_rescue=true`.
 - **`result_json`**: Optional path for a machine-readable routing result manifest written at the
   end of a headless `-de`/`-do` run. Used by the benchmark and autopilot harnesses. Equivalent CLI
   flag: `--router.result_json=<path>`.
@@ -177,8 +187,12 @@ The primary way to configure Freerouting is through a JSON settings file. This f
 - **`plane_via_costs`**: Cost factor for using vias on plane layers: a via that drops into a plane is priced with this factor, separately from a signal layer change (`via_costs`).
 - **`plane_nets`**: Explicit array of net names to treat as power-plane nets, enabling plane-routing mode and discounted plane via costs for these nets.
 - **`plane_as_obstacle`**: Boolean controlling whether conduction areas (copper pours) act as obstacles blocking foreign traces from passing through. Default is `false` (foreign traces may route through fills).
+- **`small_pour_obstacle_percent`**: Copper pours on signal layers that cover less than this percentage of the board's bounding box are obstacles for the traces and vias of other nets, like `plane_as_obstacle` but for small pours only (copper shapes of a net, such as supply paths, which other nets should not cut into islands). Default is `0` (off). CLI: `--router.small_pour_obstacle_percent=2`.
 - **`start_ripup_costs`**: Cost factor for ripping up existing traces.
 - **`automatic_neckdown`**: Enables or disables automatic neckdown of traces.
+- **`plane_model`**: How the connectivity of copper pours is computed. `legacy` (default) rasterizes each pour coarsely with pads as circles. `kicad` fills each pour as KiCad's zone filler does (zone clearance, minimum width, thermal reliefs, pad connection modes, zone priorities, board-edge clearance), using the zone settings of the `.kicad_board.json` given with the design (`-de board.dsn board.kicad_dru board.kicad_board.json`, written by `scripts/pcbench/enrich_specctra_dsn.py`). CLI: `--router.plane_model=kicad`.
+- **`gpu_acceleration`**: Runs the computations that have a GPU implementation on the GPU (currently the fill of the `kicad` pour model), through the native `frgpu` library (`-Dfreerouting.gpu.library=...` or `FREEROUTING_GPU_LIBRARY`). Results are identical to the CPU; without a usable GPU Freerouting falls back to the CPU. Default is `false`. CLI: `--router.gpu_acceleration=true`.
+- **`min_trace_width_um`**: The narrowest trace the board allows, in micrometers (KiCad's Board Setup > Constraints > Minimum track width, which the Specctra export does not carry). Pin neckdown, the micro-neckdown through tight gaps, necked retries and exit stubs never narrow a trace below it. Default is `0` (no minimum). CLI: `--router.min_trace_width_um=200`.
 - **`meander_min_amplitude_mm`**: Minimum excursion amplitude for trace length tuning meanders in millimeters. Default is `0.2`.
 - **`meander_max_amplitude_mm`**: Maximum excursion amplitude for trace length tuning meanders in millimeters. Default is `1.0`.
 - **`meander_spacing_mm`**: Spacing between parallel meander traces in millimeters. Default is `0.6` (for single track and diff-pair skew; diff-pair preset spacing is `1.0`).
@@ -240,7 +254,10 @@ Configures the optional route-optimization stage that runs after autorouting.
 - **`max_items`**: Maximum number of item optimization attempts.
 - **`max_threads`**: Optimizer worker-thread cap. Canonical CLI is
   `--router.optimizer.max_threads`. The default is the JVM-visible processor count minus one
-  (`Runtime.getRuntime().availableProcessors() - 1`), with a minimum of one worker. Headless,
+  (`Runtime.getRuntime().availableProcessors() - 1`), with a minimum of one worker. Each worker
+  keeps a copy of the board, so fewer workers start when the heap cannot hold that many copies
+  (the log says so); the optimizer reads candidates in order, so this changes time, not results.
+  Headless,
   API, and GUI all use this pool (`BatchOptimizer`). Independent of
   `feature_flags.multi_threading` (that GUI flag does **not** disable optimizer workers) and of
   `--router.autorouter.max_threads`. Each in-flight worker `deepCopy()`s the board, so peak heap

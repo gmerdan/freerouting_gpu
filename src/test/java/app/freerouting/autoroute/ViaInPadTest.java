@@ -13,6 +13,7 @@ import app.freerouting.board.actions.ForcedViaInserter;
 import app.freerouting.board.facade.RoutingBoard;
 import app.freerouting.board.model.items.Pin;
 import app.freerouting.board.model.items.Via;
+import app.freerouting.board.model.structure.FixedState;
 import app.freerouting.drc.DesignRulesChecker;
 import app.freerouting.geometry.planar.IntPoint;
 import app.freerouting.geometry.planar.Point;
@@ -286,33 +287,58 @@ class ViaInPadTest {
     return manager;
   }
 
-  @Test
-  void autoDetectionFromDsnEnablesViaInPad() {
-    app.freerouting.core.RoutingJob job = new app.freerouting.core.RoutingJob();
-    job.routerSettings = new DefaultSettings().getSettings();
-    load(job);
-    assertTrue(job.routerSettings.autorouter.viaInPad);
-    assertTrue(job.routerSettings.autorouter.viaTouchingPad);
+  /**
+   * Puts a via where the board's own via is, the way the router inserts one: a new item, not one of
+   * the board's own.
+   */
+  private static RoutingBoard replaceOwnViaByRouterVia(RoutingBoard board) {
+    Via own = board.getVias().iterator().next();
+    board.removeItem(own);
+    board.insertVia(
+        own.getPadstack(),
+        own.getCenter(),
+        own.netNumbers,
+        own.clearanceClassIndex(),
+        FixedState.UNFIXED,
+        false);
+    return board;
   }
 
   @Test
-  void autoDetectionPreservesExplicitViaTouchingPadFalse() {
+  void boardsOwnViaInPadDoesNotTurnViaInPadOn() {
     app.freerouting.core.RoutingJob job = new app.freerouting.core.RoutingJob();
     job.routerSettings = new DefaultSettings().getSettings();
+    RoutingBoard board = load(job).getRoutingBoard();
+    assertFalse(job.routerSettings.autorouter.viaInPad);
+    assertFalse(job.routerSettings.autorouter.viaTouchingPad);
+    assertFalse(board.rules.isViaInPad());
+    assertFalse(board.rules.isViaTouchingPad());
+    assertTrue(
+        new DesignRulesChecker(board, null).getAllClearanceViolations().isEmpty(),
+        "the board's own via in its pad is the board author's, not a violation");
+  }
+
+  @Test
+  void boardsOwnViaStaysAllowedWithViaInPadSetOff() {
+    app.freerouting.core.RoutingJob job = new app.freerouting.core.RoutingJob();
+    job.routerSettings = new DefaultSettings().getSettings();
+    job.routerSettings.autorouter.viaInPad = false;
     job.routerSettings.autorouter.viaTouchingPad = false;
     RoutingBoard board = load(job).getRoutingBoard();
-    assertFalse(job.routerSettings.autorouter.viaTouchingPad);
-    assertFalse(job.routerSettings.autorouter.viaInPad);
-    assertFalse(board.rules.isViaTouchingPad());
-    assertFalse(board.rules.isViaInPad());
-    assertFalse(new DesignRulesChecker(board, null).getAllClearanceViolations().isEmpty());
+    Via own = board.getVias().iterator().next();
+    IntPoint centre = (IntPoint) own.getCenter();
+    assertTrue(board.rules.isOwnViaAt(own.getId(), centre.x, centre.y));
+    assertFalse(
+        board.rules.isOwnViaAt(own.getId(), centre.x + 10, centre.y), "not once it has moved");
+    assertTrue(new DesignRulesChecker(board, null).getAllClearanceViolations().isEmpty());
   }
 
   @Test
   void viaInPadAllowedBySettingsIsNotAClearanceViolation() {
     app.freerouting.core.RoutingJob job = new app.freerouting.core.RoutingJob();
     job.routerSettings = new DefaultSettings().getSettings();
-    RoutingBoard board = load(job).getRoutingBoard();
+    job.routerSettings.autorouter.viaInPad = true;
+    RoutingBoard board = replaceOwnViaByRouterVia(load(job).getRoutingBoard());
     assertTrue(board.rules.isViaInPad());
     assertFalse(board.getVias().iterator().next().attachAllowed);
     assertTrue(new DesignRulesChecker(board, null).getAllClearanceViolations().isEmpty());
@@ -322,9 +348,7 @@ class ViaInPadTest {
   void viaInPadRefusedBySettingsStaysAClearanceViolation() {
     app.freerouting.core.RoutingJob job = new app.freerouting.core.RoutingJob();
     job.routerSettings = new DefaultSettings().getSettings();
-    job.routerSettings.autorouter.viaInPad = false;
-    job.routerSettings.autorouter.viaTouchingPad = false;
-    RoutingBoard board = load(job).getRoutingBoard();
+    RoutingBoard board = replaceOwnViaByRouterVia(load(job).getRoutingBoard());
     assertFalse(board.rules.isViaInPad());
     assertFalse(new DesignRulesChecker(board, null).getAllClearanceViolations().isEmpty());
   }
@@ -335,7 +359,8 @@ class ViaInPadTest {
     job.routerSettings = new DefaultSettings().getSettings();
     job.routerSettings.autorouter.viaInPad = false;
     job.routerSettings.autorouter.viaTouchingPad = true;
-    RoutingBoard board = load(job, DSN_WITH_VIA_TOUCHING_PAD).getRoutingBoard();
+    RoutingBoard board =
+        replaceOwnViaByRouterVia(load(job, DSN_WITH_VIA_TOUCHING_PAD).getRoutingBoard());
     assertFalse(board.rules.isViaInPad());
     assertTrue(board.rules.isViaTouchingPad());
     assertTrue(new DesignRulesChecker(board, null).getAllClearanceViolations().isEmpty());
@@ -347,7 +372,7 @@ class ViaInPadTest {
     job.routerSettings = new DefaultSettings().getSettings();
     job.routerSettings.autorouter.viaInPad = false;
     job.routerSettings.autorouter.viaTouchingPad = true;
-    RoutingBoard board = load(job, DSN_WITH_VIA_IN_PAD).getRoutingBoard();
+    RoutingBoard board = replaceOwnViaByRouterVia(load(job, DSN_WITH_VIA_IN_PAD).getRoutingBoard());
     assertFalse(board.rules.isViaInPad());
     assertTrue(board.rules.isViaTouchingPad());
     assertFalse(new DesignRulesChecker(board, null).getAllClearanceViolations().isEmpty());

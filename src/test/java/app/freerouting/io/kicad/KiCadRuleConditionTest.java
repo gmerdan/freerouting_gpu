@@ -1,12 +1,14 @@
 package app.freerouting.io.kicad;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import app.freerouting.io.kicad.KiCadRuleCondition.Item;
 import app.freerouting.io.kicad.KiCadRuleCondition.ItemType;
 import app.freerouting.io.kicad.KiCadRuleCondition.Tri;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /** The KiCad condition subset: KiCad 10 semantics, three-valued where Freerouting cannot tell. */
@@ -74,6 +76,30 @@ class KiCadRuleConditionTest {
     assertTrue(broken.unsupportedParts().getFirst().startsWith("unparsable"));
 
     assertTrue(KiCadRuleCondition.parse("A.NetName == B.NetName").unsupportedParts().isEmpty());
+  }
+
+  @Test
+  void courtyardsAreKnownOnlyForItemsThatCarryThem() {
+    KiCadRuleCondition condition =
+        KiCadRuleCondition.parse("A.Type != 'Zone' && A.intersectsCourtyard('K1')");
+    assertTrue(condition.unsupportedParts().isEmpty());
+    assertTrue(condition.usesCourtyards());
+    Item padInK1 =
+        new Item(ItemType.PAD, "/Relay1/COIL", "Default", "K1", "1", false, Set.of("k1"));
+    Item padElsewhere = new Item(ItemType.PAD, "GND", "Default", "U4", "2", true, Set.of("u4"));
+    assertEquals(Tri.TRUE, condition.evaluate(padInK1, padElsewhere));
+    assertEquals(Tri.FALSE, condition.evaluate(padElsewhere, padElsewhere));
+    // a track has no fixed place, and a board without courtyards knows none
+    assertEquals(Tri.UNKNOWN, condition.evaluate(MAINS_TRACK, padElsewhere));
+    assertEquals(Tri.UNKNOWN, condition.evaluate(COIL_PAD, COIL_PAD));
+    assertEquals(
+        Tri.TRUE, KiCadRuleCondition.parse("A.insideCourtyard('K*')").evaluate(padInK1, padInK1));
+    assertTrue(
+        KiCadRuleCondition.parse("A.intersectsCourtyard('${Relays}')")
+            .unsupportedParts()
+            .getFirst()
+            .contains("component class"));
+    assertFalse(KiCadRuleCondition.parse("A.NetClass == 'MAINS'").usesCourtyards());
   }
 
   @Test

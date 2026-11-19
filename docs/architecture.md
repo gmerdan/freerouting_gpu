@@ -40,7 +40,7 @@ flowchart TD
         IO["**io.specctra**\nDSN / SES reader-writer"]
         BOARD["**board.model/facade/state/actions/trace + searchtree + optimize**\nLive board model · search trees · optimization"]
         RULES["**rules**\nNets · clearances"]
-        AR["**autoroute.pipeline + maze + expansion + drill + path + decoupling + plane**\nRouting stages · maze · expansion · path · decoupling · plane"]
+        AR["**autoroute.pipeline + maze + expansion + drill + path + decoupling + plane + raster + global + gpu**\nRouting stages · maze · expansion · path · decoupling · plane · raster rescue · global routing · GPU"]
         DRC["**drc**\nDesign-rule checking"]
         GEO["**geometry.planar**\nShapes · points · math"]
     end
@@ -332,6 +332,26 @@ without modifying board items, routing traces, or locking copper.
 High-performance topological plane connectivity analysis and fracture detection.
 
 - `FastPlaneConnectivityGrid` — Flat `long[]` bitset ($<32\text{ KB}$ RAM) with adaptive cell resolution. Replaces slow $O(N \cdot V^2)$ 2D polygon clipping (`Area.subtract`) with sub-millisecond dilated span rasterization and queue-based flood fill. Evaluates plane reachability on signal layers (`--router.plane_as_obstacle=false`), detects severed topological islands caused by foreign trace cuts, and enables `BatchAutorouter` to route DRC-clean physical bridge traces connecting disconnected plane pins across all CAD formats (Altium, EAGLE, KiCad).
+
+- `PourFillModel` — the KiCad pour model (`--router.plane_model=kicad`): fills each pour as KiCad
+  does (clearances, thermal spokes, islands) on a raster and says which items each fill island
+  connects. Its jobs run on `JavaPourRasterEngine` or, with `--router.gpu_acceleration=true`, on
+  `GpuPourRasterEngine` (bit-identical results); `PourResultCache` shares results of equal jobs.
+
+### `app.freerouting.autoroute.raster`
+
+`RasterRescueRouter` routes a connection the shape-based router failed on a raster of the real
+clearances; `GpuRescueSearch` runs the same search on the GPU.
+
+### `app.freerouting.autoroute.global`
+
+Negotiated-congestion global routing (`GlobalRouter`, PathFinder) on a G-cell capacity grid
+(`GlobalGrid`) for the connections in `GlobalDemand`; the result is a `GlobalPlan`.
+
+### `app.freerouting.autoroute.gpu`
+
+`GpuRuntime` loads the optional native `frgpu` CUDA library (`native/frgpu`) through the Foreign
+Function and Memory API. Every GPU path has a Java fallback with the same result.
 
 ### `app.freerouting.autoroute`
 

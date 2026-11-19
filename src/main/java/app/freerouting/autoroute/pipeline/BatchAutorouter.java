@@ -4,6 +4,7 @@ import app.freerouting.autoroute.AutorouteAttemptResult;
 import app.freerouting.autoroute.AutorouteAttemptState;
 import app.freerouting.autoroute.BoardHistory;
 import app.freerouting.autoroute.maze.AutorouteControl;
+import app.freerouting.autoroute.raster.RasterRescueRouter;
 import app.freerouting.board.facade.RoutingBoard;
 import app.freerouting.board.model.items.ConductionArea;
 import app.freerouting.board.model.items.Connectable;
@@ -112,6 +113,15 @@ public final class BatchAutorouter extends NamedAlgorithm {
   }
 
   protected RoutingJob job;
+
+  /** The windows a raster rescue searches, in mm around the item's connected copper. */
+  private static final double[] RESCUE_WINDOWS_MM = {3.0, 12.0, 40.0};
+
+  private int rescueAttempts;
+  private int rescueRouted;
+  private long rescueNanos;
+  private long rescuePullTightNanos;
+  private final RasterRescueRouter.Timing rescueTiming = new RasterRescueRouter.Timing();
   int totalItemsRouted;
   boolean fanoutTimedOut;
 
@@ -683,7 +693,173 @@ public final class BatchAutorouter extends NamedAlgorithm {
       SortedSet<Item> rippedItemList,
       Map<Item, Integer> ripupCosts,
       int ripupPassNo) {
-    return connectionRouter.route(item, routeNetNo, rippedItemList, ripupCosts, ripupPassNo);
+    AutorouteAttemptResult result =
+        connectionRouter.route(item, routeNetNo, rippedItemList, ripupCosts, ripupPassNo);
+    // Not in the optimizer's re-routes: it keeps a re-route only if the board scores better, which
+    // a raster staircase seldom does, and its workers spent a tenth of their time pulling rescued
+    // paths tight (board E profile).
+    if ((result.state == AutorouteAttemptState.FAILED
+            || result.state == AutorouteAttemptState.INSERT_ERROR)
+        && !isOptimizerAutorouter
+        && settings.autorouter != null
+        && Boolean.TRUE.equals(settings.autorouter.rasterRescue)
+        && isRescuePass(board.failureLog.getFailureCount(item))) {
+      AutorouteAttemptResult rescued = rescue(item, routeNetNo);
+      if (rescued != null) {
+        return rescued;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Whether an item that failed this often before is tried with the raster router: after its first,
+   * second, fourth, eighth and sixteenth failure. A rescue that failed tends to fail again until
+   * the board around the item has changed.
+   */
+  private static boolean isRescuePass(int failures) {
+    return failures >= 1 && failures <= 16 && Integer.bitCount(failures) == 1;
+  }
+
+  /**
+   * Joins each pour of a plane net that no pad, via or trace of its net touches to the rest of the
+   * net, with a via the raster router finds (raster rescue only; in passes 1, 2, 4, 8 and 16). The
+   * pass never queues such a pour: a pad on a pour counts as connected to the plane, and so does
+   * the pour itself, while the board still counts it as unconnected and KiCad reports it as
+   * isolated copper. It is not queued as an item either, because a failed item rips the traces of
+   * its net around its bounding box.
+   */
+  void stitchBarePours(int passNo) {
+    if (isOptimizerAutorouter
+        || settings.autorouter == null
+        || !Boolean.TRUE.equals(settings.autorouter.rasterRescue)
+        || !isRescuePass(passNo)) {
+      return;
+    }
+    List<ConductionArea> pours = new ArrayList<>();
+    for (Item item : board.getItems()) {
+      if (item instanceof ConductionArea area && area.netCount() == 1) {
+        pours.add(area);
+      }
+    }
+    pours.sort(java.util.Comparator.comparingInt(Item::getId));
+    Set<Item> handled = new java.util.HashSet<>();
+    for (ConductionArea area : pours) {
+      int netNo = area.getNetNumber(0);
+      Net net = board.rules.nets.get(netNo);
+      if (handled.contains(area) || net == null || !net.containsPlane()) {
+        continue;
+      }
+      Set<Item> group = area.getConnectedSet(netNo);
+      handled.addAll(group);
+      if (group.size() >= board.connectableItemCount(netNo)
+          || !group.stream().allMatch(ConductionArea.class::isInstance)) {
+        continue;
+      }
+      board.startMarkingChangedArea();
+      boolean joined = rescue(area, netNo) != null;
+      job.logDebug(
+          "Pass #"
+              + passNo
+              + ": the pour of net '"
+              + net.name
+              + "' on layer "
+              + board.layerStructure.layers[area.getLayer()].name
+              + " that nothing of its net touches "
+              + (joined ? "was joined to the net by a via." : "could not be joined."));
+    }
+  }
+
+  /**
+   * Routes a connection that failed in an earlier pass on a raster of the real clearances, first
+   * near the item, then in a wider window. Returns null if that fails too.
+   */
+  private AutorouteAttemptResult rescue(Item item, int routeNetNo) {
+    Net net = board.rules.nets.get(routeNetNo);
+    int viaCosts =
+        net != null && net.containsPlane()
+            ? Math.min(settings.getPlaneViaCosts(), settings.getViaCosts())
+            : settings.getViaCosts();
+    AutorouteControl control =
+        new AutorouteControl(board, routeNetNo, settings, viaCosts, getTraceCosts());
+    // At the class width first, then at the neck width, as a necked retry of the maze search.
+    AutorouteControl necked =
+        new AutorouteControl(board, routeNetNo, settings, viaCosts, getTraceCosts());
+    int neckHalfWidth = AutorouteControl.neckHalfWidth(board, settings);
+    boolean narrower = false;
+    // Without a neck width or a minimum trace width (0: no limit) there is no width to narrow to:
+    // narrowing to 0 inserted a trace of width 0, and the session file could not be written.
+    for (int layer = 0; neckHalfWidth > 0 && layer < necked.layerCount; layer++) {
+      if (necked.traceHalfWidth[layer] > neckHalfWidth) {
+        necked.traceHalfWidth[layer] = neckHalfWidth;
+        narrower = true;
+      }
+    }
+    long started = System.nanoTime();
+    try {
+      return rescueAt(
+          item, routeNetNo, net, narrower ? List.of(control, necked) : List.of(control), necked);
+    } finally {
+      rescueNanos += System.nanoTime() - started;
+    }
+  }
+
+  private AutorouteAttemptResult rescueAt(
+      Item item,
+      int routeNetNo,
+      Net net,
+      List<AutorouteControl> controls,
+      AutorouteControl necked) {
+    for (AutorouteControl current : controls) {
+      for (double window : RESCUE_WINDOWS_MM) {
+        long attemptStart = System.nanoTime();
+        RasterRescueRouter.Result result =
+            RasterRescueRouter.route(board, item, routeNetNo, current, window, rescueTiming);
+        long attemptMillis = (System.nanoTime() - attemptStart) / 1_000_000;
+        rescueAttempts++;
+        job.logDebug(
+            "Raster rescue of "
+                + item
+                + " on net '"
+                + (net != null ? net.name : routeNetNo)
+                + "' within "
+                + window
+                + " mm"
+                + (current == necked ? " at the neck width" : "")
+                + ": "
+                + result.outcome()
+                + (result.detail().isEmpty() ? "" : " (" + result.detail() + ")")
+                + " in "
+                + attemptMillis
+                + " ms");
+        if (result.outcome() == RasterRescueRouter.Outcome.ROUTED) {
+          rescueRouted++;
+          // Pull the raster path tight like a maze route (AutorouteConnectionRouter), so its
+          // staircase corners do not wait for the optimizer and the changed area is closed here.
+          long pullTightStart = System.nanoTime();
+          board.optChangedArea(
+              new int[0], null, this.tracePullTightAccuracy, current.traceCosts, this.thread);
+          rescuePullTightNanos += System.nanoTime() - pullTightStart;
+          return new AutorouteAttemptResult(AutorouteAttemptState.ROUTED);
+        }
+        if (result.outcome() == RasterRescueRouter.Outcome.REJECTED) {
+          break;
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Raster rescue attempts and the connections they routed (see {@link #rescue}). */
+  String rescueSummary() {
+    return String.format(
+        java.util.Locale.ROOT,
+        "Raster rescue: %d of %d attempts routed in %.1f s (%s, pull-tight %.1f s).",
+        rescueRouted,
+        rescueAttempts,
+        rescueNanos / 1e9,
+        rescueTiming,
+        rescuePullTightNanos / 1e9);
   }
 
   /**

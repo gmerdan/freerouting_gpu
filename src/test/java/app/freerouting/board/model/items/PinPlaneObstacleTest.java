@@ -20,6 +20,7 @@ import app.freerouting.geometry.planar.PolylineShape;
 import app.freerouting.geometry.planar.Vector;
 import app.freerouting.rules.BoardRules;
 import app.freerouting.rules.ClearanceMatrix;
+import app.freerouting.rules.PourRules;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -63,6 +64,29 @@ class PinPlaneObstacleTest {
       assertEquals(blocking, plane.isObstacle(pin));
       assertEquals(blocking, !drc.getAllClearanceViolations().isEmpty());
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void kicadZoneBlocksForeignTracesButNotForeignPins(boolean compensated) {
+    var board = board(compensated);
+    board.rules.setPourRules(new PourRules(true));
+    var plane =
+        board.insertConductionArea(
+            new IntBox(-100, -100, 100, 100), 0, new int[] {1}, 1, false, FixedState.UNFIXED);
+    board.changePlaneAsObstacle(true);
+    assertTrue(plane.isKiCadZone());
+    assertTrue(plane.isTraceObstacle(2), "traces of other nets stay out of the zone");
+    var pin = board.getPins().iterator().next();
+    assertFalse(pin.isObstacle(plane), "KiCad fills the zone around the pad");
+    assertFalse(plane.isObstacle(pin));
+    var other =
+        board.insertConductionArea(
+            new IntBox(50, 50, 300, 300), 0, new int[] {2}, 1, false, FixedState.UNFIXED);
+    board.changePlaneAsObstacle(true);
+    assertFalse(plane.isObstacle(other), "KiCad fills overlapping zones by priority");
+    assertFalse(other.isObstacle(plane));
+    assertTrue(new DesignRulesChecker(board, null).getAllClearanceViolations().isEmpty());
   }
 
   @ParameterizedTest

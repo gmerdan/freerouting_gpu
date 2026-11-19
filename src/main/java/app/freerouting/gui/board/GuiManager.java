@@ -151,6 +151,7 @@ public class GuiManager {
       }
       // the error, if a .kicad_dru given with -de cannot be read, is in the log
       routingJob.loadKiCadDesignRules(globalSettings.initialKiCadDesignRulesFile);
+      routingJob.loadKiCadBoardInfo(globalSettings.initialKiCadBoardInfoFile);
       var settingsMerger = globalSettings.settingsMergerProtype.clone();
       settingsMerger.addOrReplaceSources(
           new DsnFileSettings(routingJob.input.getData(), routingJob.input.getFilename()),

@@ -19,6 +19,12 @@ public interface IJFlexScanner {
   /** Reads the next token from the input file. */
   Object nextToken() throws IOException;
 
+  /**
+   * Returns the text of the last token as written in the file: for a keyword, its spelling there
+   * (the scanner ignores case).
+   */
+  String yytext();
+
   /** Reads the next token as a string from the input file. */
   String nextString();
 

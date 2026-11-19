@@ -84,6 +84,97 @@ class KiCadDesignRulesTest {
     assertEquals(traceValue(original, "GND", "+5V"), traceValue(board, "GND", "+5V"));
   }
 
+  /**
+   * A rule that relaxes the clearance inside a courtyard holds exactly for the pads in it once the
+   * courtyards are known; without them it may match anywhere, so the stricter value stays.
+   */
+  @Test
+  void courtyardRulesAreExactForPadsWhenTheCourtyardsAreKnown() throws IOException {
+    KiCadDesignRules rules =
+        KiCadDesignRules.parse(
+            """
+            (version 1)
+            (rule "mains_isolation"
+              (condition "A.NetClass == 'HighVoltage' && B.NetClass != 'HighVoltage'")
+              (constraint clearance (min 3mm)))
+            (rule "inside_k1"
+              (condition "A.Type != 'Zone' && B.Type != 'Zone' && A.intersectsCourtyard('K1')")
+              (constraint clearance (min 0.5mm)))
+            """,
+            "courtyards.kicad_dru");
+
+    BasicBoard withoutCourtyards = loadBoard();
+    KiCadDesignRulesTranslator.Result blind =
+        KiCadDesignRulesTranslator.apply(withoutCourtyards, rules, null);
+    assertTrue(blind.warnings().stream().anyMatch(w -> w.contains(".kicad_board.json")));
+
+    BasicBoard board = loadBoard();
+    KiCadBoardInfo info =
+        KiCadBoardInfo.parse(courtyardJson(board, "K1", 1.0), "test.kicad_board.json");
+    KiCadDesignRulesTranslator.Result result = KiCadDesignRulesTranslator.apply(board, rules, info);
+    assertTrue(result.warnings().stream().noneMatch(w -> w.contains("intersectsCourtyard")));
+
+    ClearanceMatrix matrix = board.rules.clearanceMatrix;
+    // inside K1, the later rule surely matches: the coil keeps 0.5 mm from the contacts
+    assertEquals(mm(board, 0.5), value(matrix, pin(board, "K1", "1"), pin(board, "K1", "2")));
+    // between relays a K1 pad is still inside its courtyard
+    assertEquals(mm(board, 0.5), value(matrix, pin(board, "K1", "1"), pin(board, "K2", "2")));
+    // without the courtyards the relaxation may not hold, so mains isolation stays
+    ClearanceMatrix blindMatrix = withoutCourtyards.rules.clearanceMatrix;
+    assertEquals(
+        mm(board, 3.0),
+        value(blindMatrix, pin(withoutCourtyards, "K1", "1"), pin(withoutCourtyards, "K1", "2")));
+    // traces have no fixed place: courtyards change nothing for them
+    assertEquals(
+        traceValue(withoutCourtyards, "Net-(FU2-Pad1)", "GND"),
+        traceValue(board, "Net-(FU2-Pad1)", "GND"));
+  }
+
+  /** A rectangular courtyard around the pads of a footprint, in design coordinates. */
+  private static String courtyardJson(BasicBoard board, String reference, double marginMm) {
+    double minX = Double.MAX_VALUE;
+    double minY = Double.MAX_VALUE;
+    double maxX = -Double.MAX_VALUE;
+    double maxY = -Double.MAX_VALUE;
+    for (Item item : board.getItems()) {
+      if (item instanceof Pin pin
+          && reference.equals(board.components.get(pin.getComponentId()).name)) {
+        var box = pin.boundingBox();
+        minX = Math.min(minX, box.ll.x);
+        minY = Math.min(minY, box.ll.y);
+        maxX = Math.max(maxX, box.ur.x);
+        maxY = Math.max(maxY, box.ur.y);
+      }
+    }
+    double margin = board.communication.physicalToBoard(marginMm * 1000.0, Unit.UM);
+    var transform = board.communication.coordinateTransform;
+    double[] ll =
+        transform.boardToDsn(
+            new app.freerouting.geometry.planar.FloatPoint(minX - margin, minY - margin));
+    double[] ur =
+        transform.boardToDsn(
+            new app.freerouting.geometry.planar.FloatPoint(maxX + margin, maxY + margin));
+    return String.format(
+        java.util.Locale.ROOT,
+        "{\"format\":\"freerouting-kicad-board\",\"version\":1,\"courtyards\":{\"%s\":"
+            + "[[[%f,%f],[%f,%f],[%f,%f],[%f,%f]]]}}",
+        reference,
+        ll[0],
+        ll[1],
+        ur[0],
+        ll[1],
+        ur[0],
+        ur[1],
+        ll[0],
+        ur[1]);
+  }
+
+  @Test
+  void boardInfoMustSayWhatItIs() {
+    org.junit.jupiter.api.Assertions.assertThrows(
+        IllegalArgumentException.class, () -> KiCadBoardInfo.parse("{\"courtyards\":{}}", "x"));
+  }
+
   private static BasicBoard loadBoard() throws IOException {
     InputStream input = new FileInputStream(TestFixtures.resolveFile(DSN));
     BoardReadResult result = DsnReader.readBoard(input, null, null, DSN);

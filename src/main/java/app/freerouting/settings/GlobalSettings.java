@@ -183,6 +183,12 @@ public class GlobalSettings implements Serializable {
   public transient String initialKiCadDesignRulesFile;
 
   /**
+   * The KiCad board information file (.kicad_board.json: footprint courtyards) provided with the
+   * design file via the -de command line argument.
+   */
+  public transient String initialKiCadBoardInfoFile;
+
+  /**
    * The designSessionFilename field stores the optional Specctra session file (.ses) path provided
    * via the -de command line argument.
    */
@@ -727,6 +733,13 @@ public class GlobalSettings implements Serializable {
                 }
                 initialInputFile = file;
                 hasDsn = true;
+              } else if (lowerFile.endsWith(".kicad_board.json")) {
+                if (initialKiCadBoardInfoFile != null) {
+                  FRLogger.warn(
+                      "Multiple KiCad board information files provided in -de argument. "
+                          + "Only the last one will be used.");
+                }
+                initialKiCadBoardInfoFile = file;
               } else if (lowerFile.endsWith(".json")) {
                 if (!hasDsn) {
                   initialInputFile = file;
@@ -768,7 +781,8 @@ public class GlobalSettings implements Serializable {
                 FRLogger.warn(
                     "Unknown file type in -de argument: "
                         + file
-                        + ". Expected .dsn, .json, .ses, .rules or .kicad_dru");
+                        + ". Expected .dsn, .json, .ses, .rules, .kicad_dru or"
+                        + " .kicad_board.json");
               }
             }
 

@@ -376,9 +376,11 @@ public class Pin extends DrillItem implements Serializable {
     if (other == this) {
       return false;
     }
-    // Nonblocking pours are filled around foreign copper by the EDA tool. Unlike auxiliary
-    // non-convex pad copper, their full area must not obstruct a foreign-net pin.
-    if (other instanceof ConductionArea conductionArea && !conductionArea.getIsObstacle()) {
+    // Nonblocking pours, and zones of the KiCad pour model, are filled around foreign copper by the
+    // EDA tool. Unlike auxiliary non-convex pad copper, their full area must not obstruct a
+    // foreign-net pin.
+    if (other instanceof ConductionArea conductionArea
+        && (!conductionArea.getIsObstacle() || conductionArea.isKiCadZone())) {
       return false;
     }
     if (other instanceof ObstacleArea obstacleArea) {
@@ -632,11 +634,16 @@ public class Pin extends DrillItem implements Serializable {
 
   /**
    * Returns the neckdown half width for traces on layer. The neckdown width is used, when the pin
-   * width is smaller than the trace width to enter or leave the pin with a trace.
+   * width is smaller than the trace width to enter or leave the pin with a trace. It is never below
+   * the narrowest trace the board allows ({@link
+   * app.freerouting.rules.BoardRules#getMinAllowedTraceHalfWidth()}).
    */
   public int getTraceNeckdownHalfwidth(int layer) {
-    double result = Math.max(0.5 * this.getMinWidth(layer) - 1, 1);
-    return (int) result;
+    int result = (int) Math.max(0.5 * this.getMinWidth(layer) - 1, 1);
+    if (this.board != null && this.board.rules != null) {
+      result = Math.max(result, this.board.rules.getMinAllowedTraceHalfWidth());
+    }
+    return result;
   }
 
   /** Returns the largest width of the pin shape on layer layer. */

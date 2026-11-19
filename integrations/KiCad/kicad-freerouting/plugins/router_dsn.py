@@ -13,7 +13,7 @@ import logging
 
 import pcbnew
 
-from .config import LOG_DIR
+from .config import JVM_OPTIONS, LOG_DIR
 from .gui_helpers import wx_show_error, wx_safe_invoke, refill_board_zones
 from .process_utils import ProcessDialog, ProcessThread, clean_log_line
 
@@ -148,6 +148,7 @@ class DsnRouter:
 
         self.plugin.module_command = [
             str(self.plugin.java_path),
+            *JVM_OPTIONS,
             "-jar",
             str(self.plugin.module_path),
             "-de",

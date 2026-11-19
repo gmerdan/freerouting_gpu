@@ -31,6 +31,7 @@ import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
@@ -109,6 +110,16 @@ public abstract class Item
       result = 1;
     }
     return result;
+  }
+
+  /**
+   * The id, so hashed sets and maps of items iterate in the same order in every run: with the
+   * identity hash their order changed from run to run, and so did the routing result. Equality
+   * stays identity, because an undo copy or a board copy of an item has the same id.
+   */
+  @Override
+  public int hashCode() {
+    return id;
   }
 
   /** Returns the unique identification number of this item. */
@@ -804,7 +815,7 @@ public abstract class Item
    * which does not belong to a component.
    */
   public Set<Item> getConnectedSet(int netNumber, boolean stopAtPlane) {
-    Set<Item> result = new TreeSet<>();
+    Set<Item> result = new ConnectedWalk();
     if (netNumber > 0 && !this.containsNet(netNumber)) {
       return result;
     }
@@ -827,6 +838,18 @@ public abstract class Item
       }
       if (netNumber > 0 && !currentContact.containsNet(netNumber)) {
         continue;
+      }
+      if (currentContact instanceof ConductionArea area) {
+        // A pour connects only the items its fill reaches (KiCad pour model).
+        if (!area.connectsElectrically(this)) {
+          continue;
+        }
+        // A pour split into islands is walked island by island, entered from any of their items.
+        if (area.walksByIsland()) {
+          result.add(area);
+          area.enterFrom(this, result, netNumber, stopAtPlane);
+          continue;
+        }
       }
       if (result.add(currentContact)) {
         currentContact.getConnectedSetRecu(result, netNumber, stopAtPlane);
@@ -854,6 +877,24 @@ public abstract class Item
     }
     for (Item currentContact : contactList) {
       if (currentContact == comeFromItem) {
+        continue;
+      }
+      if (currentContact instanceof ConductionArea area && !area.connectsElectrically(this)) {
+        continue;
+      }
+      // Out of a pour only to what its fill joins with where the walk entered it (KiCad pour
+      // model): a pad the fill does not reach is no way back to the trace, nor is the trace itself
+      // unless the fill joins its far end. Else a trace that alone connects such a pad counts as a
+      // cycle and is removed.
+      if (this instanceof ConductionArea pour
+          && pour.walksByIsland()
+          && Collections.disjoint(
+              comeFromItem == searchItem && searchItem instanceof Trace trace
+                  ? pour.islandsAtEnd(trace, true)
+                  : pour.islandSet(comeFromItem),
+              currentContact == searchItem && searchItem instanceof Trace trace
+                  ? pour.islandsAtEnd(trace, false)
+                  : pour.islandSet(currentContact))) {
         continue;
       }
       if (currentContact == searchItem) {

@@ -4,6 +4,7 @@ import app.freerouting.board.facade.BasicBoard;
 import app.freerouting.board.facade.RoutingBoard;
 import app.freerouting.board.model.items.ConductionArea;
 import app.freerouting.board.model.items.ObstacleArea;
+import app.freerouting.board.model.items.ThermalSpokeArea;
 import app.freerouting.board.model.items.ViaObstacleArea;
 import app.freerouting.board.model.items.WireObstacleArea;
 import app.freerouting.board.model.structure.AngleRestriction;
@@ -131,6 +132,11 @@ public class Structure extends ScopeKeyword {
       }
       if (currentKeepout.getComponentId() != 0) {
         // keepouts belonging to a component are not written individually.
+        continue;
+      }
+      if (currentKeepout instanceof ThermalSpokeArea) {
+        // derived from the pours when the board is loaded (router.plane_model=kicad), not design
+        // data
         continue;
       }
       if (currentKeepout.name != null && currentKeepout.name.endsWith("_aux")) {
@@ -1176,10 +1182,14 @@ public class Structure extends ScopeKeyword {
           scopeParameter.planesWithInheritedClearance.add(insertedPlane);
         }
       } else {
+        // Planes are inserted after the whole structure scope is read: the scanner's scope
+        // identifier names the last scope read, not this plane.
         FRLogger.warn(
-            "Plane.read_scope: unexpected layer name at '"
-                + scopeParameter.scanner.getScopeIdentifier()
-                + "'");
+            "Plane.read_scope: the plane of net '"
+                + planeInfo.netName
+                + "' is not on one copper layer (layer '"
+                + currentLayer.name
+                + "')");
         return false;
       }
     }

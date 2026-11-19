@@ -12,6 +12,7 @@ import app.freerouting.autoroute.expansion.IncompleteFreeSpaceExpansionRoom;
 import app.freerouting.autoroute.expansion.ObstacleExpansionRoom;
 import app.freerouting.autoroute.expansion.TargetItemExpansionDoor;
 import app.freerouting.board.actions.ItemSelectionFilter;
+import app.freerouting.board.model.items.ConductionArea;
 import app.freerouting.board.model.items.Connectable;
 import app.freerouting.board.model.items.DrillItem;
 import app.freerouting.board.model.items.Item;
@@ -734,6 +735,12 @@ public class MazeSearchEngine {
         continue;
       }
       FloatPoint connectionPoint = safeTargetShape.nearestPointApprox(shapeEntryMiddle);
+      if (toDoor.item instanceof ConductionArea area
+          && toDoor.isDestinationDoor()
+          && area.walksByIsland()
+          && !landsOnDestinationIsland(area, connectionPoint)) {
+        continue;
+      }
       if (!nextRoomIsThick) {
         // check the line from shapeEntryMiddle to the nearest point.
         int[] currentNetNumbers = new int[1];
@@ -768,6 +775,30 @@ public class MazeSearchEngine {
       }
     }
     return result;
+  }
+
+  /**
+   * Whether a connection ending at the point on a pour reaches a destination. With the KiCad pour
+   * model a pour connects only the items of the island under the point: the point must be on the
+   * kept copper of an island, and no start item may belong to that island (the start reaches it
+   * already).
+   */
+  private static boolean landsOnDestinationIsland(ConductionArea area, FloatPoint point) {
+    int island = area.islandAt(point);
+    if (island < 0) {
+      return false;
+    }
+    List<Item> members = area.islandItems(island);
+    if (members.isEmpty()) {
+      return false; // an island that connects nothing (a starved thermal pad's) is no destination
+    }
+    for (Item item : members) {
+      ItemAutorouteInfo info = item.getAutorouteInfoPur();
+      if (info != null && info.isStartInfo()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Return true, if at least 1 door ection was expanded. */

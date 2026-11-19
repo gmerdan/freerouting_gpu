@@ -62,3 +62,6 @@ scripts/benchmark/results/.benchmarks.json.*.tmp
 # Python bytecode and cache
 __pycache__/
 *.pyc
+
+# Native GPU library build output
+/native/frgpu/build/

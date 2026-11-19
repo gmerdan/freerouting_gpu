@@ -68,14 +68,64 @@ public class FastPlaneConnectivityGrid {
     public final int islandCount;
 
     /**
+     * The contacts that the fill really connects, when the model decides it (the KiCad pour model);
+     * null when every contact of the area counts as connected to some island (the legacy model). A
+     * contact outside this set touches the area's outline but not its copper: a pad with no zone
+     * connection, or one standing in a void of the fill.
+     */
+    public final Set<Item> connectedContacts;
+
+    /**
      * Creates a new fracture result.
      *
      * @param islandItems mapping from island ID to items in that island
      */
     public PlaneFractureResult(Map<Integer, List<Item>> islandItems) {
+      this(islandItems, null);
+    }
+
+    /**
+     * Creates a fracture result of a model that also tells which contacts connect at all.
+     *
+     * @param islandItems mapping from island ID to items in that island
+     * @param connectedContacts the contacts in some island, or null (see {@link
+     *     #connectedContacts})
+     */
+    public PlaneFractureResult(Map<Integer, List<Item>> islandItems, Set<Item> connectedContacts) {
       this.islandItems = islandItems != null ? islandItems : Collections.emptyMap();
       this.islandCount = this.islandItems.size();
-      this.isFractured = this.islandCount > 1;
+      // An island may connect nothing (the KiCad pour model keeps the copper of a pad whose
+      // thermal relief is starved, but the pad does not count as connected): it splits nothing.
+      this.isFractured =
+          this.islandItems.values().stream().filter(members -> !members.isEmpty()).count() > 1;
+      this.connectedContacts = connectedContacts;
+    }
+
+    /** Whether the model decides which contacts connect (see {@link #connectedContacts}). */
+    public boolean isStrict() {
+      return connectedContacts != null;
+    }
+
+    private transient Map<Item, int[]> islandsOfItem;
+
+    /** The islands an item belongs to (an item bridging islands belongs to several). */
+    public int[] islandsOf(Item item) {
+      Map<Item, int[]> map = islandsOfItem;
+      if (map == null) {
+        Map<Item, List<Integer>> lists = new java.util.IdentityHashMap<>();
+        for (Map.Entry<Integer, List<Item>> entry : islandItems.entrySet()) {
+          for (Item member : entry.getValue()) {
+            lists.computeIfAbsent(member, k -> new ArrayList<>()).add(entry.getKey());
+          }
+        }
+        map = new java.util.IdentityHashMap<>();
+        for (Map.Entry<Item, List<Integer>> entry : lists.entrySet()) {
+          map.put(entry.getKey(), entry.getValue().stream().mapToInt(Integer::intValue).toArray());
+        }
+        islandsOfItem = map;
+      }
+      int[] result = map.get(item);
+      return result == null ? new int[0] : result;
     }
   }
 
@@ -553,26 +603,12 @@ public class FastPlaneConnectivityGrid {
       islands.computeIfAbsent(currentIslandId, k -> new ArrayList<>()).add(item);
       itemIslandMap.put(item, currentIslandId);
 
+      // Flood-filled cells keep their island id, and seeds depend only on the static copper and
+      // obstacle masks. Every later item whose seed lies in this island is therefore assigned to it
+      // when the loop reaches that item, in the same iteration order as an immediate rescan would
+      // assign it. Skipping the rescan keeps the result identical and the partition linear in the
+      // item count instead of O(items x islands).
       runFloodFill(seed[0], seed[1], (short) currentIslandId);
-
-      // Check remaining unassigned items to see if they are reached by this flood fill
-      for (Item other : items) {
-        if (!itemIslandMap.containsKey(other) && !unseededItems.contains(other)) {
-          IntPoint otherPt = getItemLocation(other, ca);
-          if (otherPt != null) {
-            int oc = (otherPt.x - originX) / cellSize;
-            int or = (otherPt.y - originY) / cellSize;
-            int[] otherSeed = findNearestConductiveCell(oc, or);
-            if (otherSeed != null) {
-              int otherIndex = otherSeed[1] * cols + otherSeed[0];
-              if (cellIslandMap[otherIndex] == currentIslandId) {
-                islands.get(currentIslandId).add(other);
-                itemIslandMap.put(other, currentIslandId);
-              }
-            }
-          }
-        }
-      }
     }
 
     if (nextIslandId == 0) {

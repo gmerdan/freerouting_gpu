@@ -49,6 +49,12 @@ public final class DrcRunner {
       return false;
     }
 
+    // The same KiCad rules as a routing job, so the check measures what the router routes to.
+    if (!drcJob.loadKiCadDesignRules(globalSettings.initialKiCadDesignRulesFile)
+        || !drcJob.loadKiCadBoardInfo(globalSettings.initialKiCadBoardInfoFile)) {
+      return false;
+    }
+
     if (!BoardLoader.loadBoardIfNeeded(drcJob)) {
       FRLogger.error("Failed to load board for DRC check", null);
       return false;

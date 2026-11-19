@@ -108,7 +108,12 @@ public class BasicBoard implements Serializable {
   private transient long normalContactCacheVersion;
 
   private transient Set<Integer> normalizeSuppressedNetNos = new HashSet<>();
+
+  /** See {@link #setPourEndsByFill}. */
+  private transient boolean pourEndsByFill;
+
   private transient int revision;
+  private transient volatile BoardChangeJournal changeJournal;
   private transient long netAssignmentChangeCount;
   private transient BoardItemRepository itemRepository;
   private transient BoardConnectivityQueries connectivityQueries;
@@ -197,9 +202,36 @@ public class BasicBoard implements Serializable {
     return revision;
   }
 
-  /** Increment revision. */
+  /** Increment revision, for a change at an unknown place. */
   public void incrementRevision() {
     revision++;
+    changeJournal().recordEverywhere(revision);
+  }
+
+  /** Increment revision, for the insertion or removal of {@code item}. */
+  public void incrementRevision(Item item) {
+    revision++;
+    IntBox box = item.boundingBox();
+    if (box == null) {
+      changeJournal().recordEverywhere(revision);
+    } else {
+      changeJournal().record(revision, item.firstLayer(), item.lastLayer(), box);
+    }
+  }
+
+  /** Where the board changed, by revision (see {@link BoardChangeJournal}). */
+  public BoardChangeJournal changeJournal() {
+    BoardChangeJournal journal = this.changeJournal;
+    if (journal == null) {
+      synchronized (this) {
+        journal = this.changeJournal;
+        if (journal == null) {
+          journal = new BoardChangeJournal(this.revision);
+          this.changeJournal = journal;
+        }
+      }
+    }
+    return journal;
   }
 
   /**
@@ -929,6 +961,22 @@ public class BasicBoard implements Serializable {
       }
     }
     return result;
+  }
+
+  /** Whether trace ends are tested as KiCad tests a track's end ({@link #setPourEndsByFill}). */
+  public boolean pourEndsByFill() {
+    return pourEndsByFill;
+  }
+
+  /**
+   * Sets whether trace ends are tested as KiCad tests a track's end: a pour connects an end only
+   * where its fill reaches it, not anywhere inside its outline, and a pad anywhere on its copper,
+   * not only at its center. This decides which traces are tails ({@link Item#isTail}). Off while
+   * routing: on 184 boards, the fill rule during routing left 20 more connections unrouted than the
+   * outline rule. The cleanup before the session is written turns it on.
+   */
+  public void setPourEndsByFill(boolean byFill) {
+    this.pourEndsByFill = byFill;
   }
 
   /** Normalizes the traces of this net. */

@@ -52,6 +52,7 @@ final class AutoroutePassRunner {
       router.resetPassProfile();
     }
     try {
+      router.stitchBarePours(passNo);
       long itemSelectionStart = BatchAutorouter.isBenchmarkProfileEnabled() ? System.nanoTime() : 0;
       List<Item> autorouteItemList = router.getAutorouteItems(router.board);
       dropDesignBlockedItems(autorouteItemList);

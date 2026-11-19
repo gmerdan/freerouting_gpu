@@ -696,7 +696,7 @@ public class PolylineTrace extends Trace implements Serializable {
             Line splitLine = new Line(splitPoint, splitLineDirection);
             split(i + 1, splitLine);
           }
-        } else if (!this.isUserFixed() && (foundItem instanceof ConductionArea)) {
+        } else if (!this.isUserFixed() && (foundItem instanceof ConductionArea foundArea)) {
           boolean ignoreAreas = false;
           if (this.netNumbers.length > 0) {
             Net currentNet = this.board.rules.nets.get(this.netNumbers[0]);
@@ -706,8 +706,11 @@ public class PolylineTrace extends Trace implements Serializable {
           }
           if (!ignoreAreas
               && this.getStartContacts().contains(foundItem)
-              && this.getEndContacts().contains(foundItem)) {
-            // this trace can be removed because of cycle with conduction area
+              && this.getEndContacts().contains(foundItem)
+              && foundArea.joinsEnds(this)) {
+            // this trace can be removed because of cycle with conduction area (whose fill joins
+            // both its ends: with the KiCad pour model, a pad the fill does not reach is connected
+            // by this trace alone)
             board.removeItem(this);
             return result;
           }

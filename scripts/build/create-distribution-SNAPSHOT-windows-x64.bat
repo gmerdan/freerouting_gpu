@@ -13,7 +13,7 @@ echo "> Building the Java runtime"
 "%JAVA_HOME%\bin\jlink.exe" -p "%JAVA_HOME%\jmods" --add-modules java.desktop,java.logging,java.management,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.crypto.mscapi,jdk.management --strip-debug --no-header-files --no-man-pages --strip-native-commands --vm=server --output "%JAVA_HOME%\runtime"
 
 echo "> Creating the installer package"
-"%JAVA_HOME%\bin\jpackage.exe" --input "..\..\build\dist" --main-jar "freerouting-executable.jar" --name "freerouting" --vendor "Andras Fuchs" --type %APP_TYPE% --runtime-image "%JAVA_HOME%\runtime" --app-version 0.0.0 --win-per-user-install --win-menu --win-menu-group freerouting --license-file "..\..\LICENSE" --icon "..\..\assets\icon\freerouting_icon_256x256_v3.ico" --win-console --java-options "-Dlog4j2.disableJndi=true"
+"%JAVA_HOME%\bin\jpackage.exe" --input "..\..\build\dist" --main-jar "freerouting-executable.jar" --name "freerouting" --vendor "Andras Fuchs" --type %APP_TYPE% --runtime-image "%JAVA_HOME%\runtime" --app-version 0.0.0 --win-per-user-install --win-menu --win-menu-group freerouting --license-file "..\..\LICENSE" --icon "..\..\assets\icon\freerouting_icon_256x256_v3.ico" --win-console --java-options "-Dlog4j2.disableJndi=true" --java-options "-XX:+UseG1GC" --java-options "-XX:GCTimeRatio=4" --java-options "-XX:MinHeapFreeRatio=10" --java-options "-XX:MaxHeapFreeRatio=30" --java-options "-XX:G1PeriodicGCInterval=10000"
 
 move freerouting-0.0.0.msi freerouting-%APP_VERSION%-windows-x64.msi
 

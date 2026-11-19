@@ -27,6 +27,7 @@ from typing import Any, Dict, Optional, Tuple
 from .api_client import FreeroutingApiClient
 from .config import (
     API_SERVER_STARTUP_TIMEOUT,
+    JVM_OPTIONS,
     LOG_DIR,
 )
 from .gui_helpers import wx_show_error, refill_board_zones
@@ -347,6 +348,7 @@ class IpcRouter:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         self.plugin.module_command = [
             str(self.plugin.java_path),
+            *JVM_OPTIONS,
             "-jar",
             str(self.plugin.module_path),
             "-de",
@@ -367,6 +369,7 @@ class IpcRouter:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         self.plugin.module_command = [
             str(self.plugin.java_path),
+            *JVM_OPTIONS,
             "-jar",
             str(self.plugin.module_path),
             "--api_server.enabled=true",

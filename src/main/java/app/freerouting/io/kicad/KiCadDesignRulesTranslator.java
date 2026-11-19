@@ -8,6 +8,9 @@ import app.freerouting.board.model.items.Trace;
 import app.freerouting.board.model.items.Via;
 import app.freerouting.board.model.structure.Component;
 import app.freerouting.board.model.structure.Unit;
+import app.freerouting.geometry.planar.FloatPoint;
+import app.freerouting.geometry.planar.IntBox;
+import app.freerouting.geometry.planar.TileShape;
 import app.freerouting.io.kicad.KiCadRuleCondition.ItemType;
 import app.freerouting.io.kicad.KiCadRuleCondition.Tri;
 import app.freerouting.rules.ClearanceMatrix;
@@ -23,6 +26,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
@@ -76,20 +81,63 @@ public final class KiCadDesignRulesTranslator {
   private record ClearanceRule(
       String name, boolean[] layers, KiCadRuleCondition condition, int value) {}
 
+  /** A footprint courtyard in board coordinates, with its bounding box. */
+  private record Courtyard(
+      String reference, FloatPoint[] polygon, double minX, double minY, double maxX, double maxY) {}
+
   private final BasicBoard board;
   private final ClearanceMatrix matrix;
   private final int layerCount;
   private final List<String> warnings = new ArrayList<>();
 
-  private KiCadDesignRulesTranslator(BasicBoard board) {
+  /** The courtyards of the board, or null if they are not known. */
+  private final List<Courtyard> courtyards;
+
+  private KiCadDesignRulesTranslator(BasicBoard board, KiCadBoardInfo boardInfo) {
     this.board = board;
     this.matrix = board.rules.clearanceMatrix;
     this.layerCount = matrix.getLayerCount();
+    this.courtyards = boardCourtyards(board, boardInfo);
   }
 
   /** Applies the clearance rules to the board. */
   public static Result apply(BasicBoard board, KiCadDesignRules designRules) {
-    return new KiCadDesignRulesTranslator(board).run(designRules);
+    return apply(board, designRules, null);
+  }
+
+  /**
+   * Applies the clearance rules to the board, with what the KiCad board adds to the design (the
+   * footprint courtyards, for {@code intersectsCourtyard()}); {@code boardInfo} may be null.
+   */
+  public static Result apply(
+      BasicBoard board, KiCadDesignRules designRules, KiCadBoardInfo boardInfo) {
+    return new KiCadDesignRulesTranslator(board, boardInfo).run(designRules);
+  }
+
+  private static List<Courtyard> boardCourtyards(BasicBoard board, KiCadBoardInfo boardInfo) {
+    if (boardInfo == null || board.communication.coordinateTransform == null) {
+      return null;
+    }
+    List<Courtyard> result = new ArrayList<>();
+    for (Map.Entry<String, List<double[][]>> entry : boardInfo.courtyards().entrySet()) {
+      String reference = entry.getKey().toLowerCase(Locale.ROOT);
+      for (double[][] points : entry.getValue()) {
+        FloatPoint[] polygon = new FloatPoint[points.length];
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (int i = 0; i < points.length; i++) {
+          polygon[i] = board.communication.coordinateTransform.dsnToBoard(points[i]);
+          minX = Math.min(minX, polygon[i].x);
+          minY = Math.min(minY, polygon[i].y);
+          maxX = Math.max(maxX, polygon[i].x);
+          maxY = Math.max(maxY, polygon[i].y);
+        }
+        result.add(new Courtyard(reference, polygon, minX, minY, maxX, maxY));
+      }
+    }
+    return result;
   }
 
   private Result run(KiCadDesignRules designRules) {
@@ -265,6 +313,12 @@ public final class KiCadDesignRulesTranslator {
           continue;
         }
       }
+      if (rule.condition() != null && rule.condition().usesCourtyards() && courtyards == null) {
+        warnings.add(
+            prefix
+                + "the footprint courtyards are not known (no .kicad_board.json given):"
+                + " intersectsCourtyard() is applied wherever it may match");
+      }
       if (rule.condition() != null && !rule.condition().unsupportedParts().isEmpty()) {
         warnings.add(
             prefix
@@ -358,7 +412,104 @@ public final class KiCadDesignRulesTranslator {
         netClass,
         component == null ? null : component.name,
         padNumber,
-        pin.firstLayer() == pin.lastLayer());
+        pin.firstLayer() == pin.lastLayer(),
+        courtyardsOf(pin));
+  }
+
+  /**
+   * The references (lower case) of the footprints whose courtyard the copper of a pin intersects on
+   * any of its layers, or null if the courtyards are not known. A trace, a via or a zone gets none:
+   * where the router puts it is not known when the rules are translated.
+   */
+  private Set<String> courtyardsOf(Pin pin) {
+    if (courtyards == null) {
+      return null;
+    }
+    Set<String> result = new TreeSet<>();
+    for (int layer = pin.firstLayer(); layer <= pin.lastLayer(); layer++) {
+      TileShape shape = pin.getTileShapeOnLayer(layer);
+      if (shape == null || shape.isEmpty()) {
+        continue;
+      }
+      IntBox box = shape.boundingBox();
+      FloatPoint[] corners = shape.cornerApproxArr();
+      for (Courtyard courtyard : courtyards) {
+        if (result.contains(courtyard.reference())
+            || box.ur.x < courtyard.minX()
+            || box.ll.x > courtyard.maxX()
+            || box.ur.y < courtyard.minY()
+            || box.ll.y > courtyard.maxY()) {
+          continue;
+        }
+        if (intersects(shape, corners, courtyard.polygon())) {
+          result.add(courtyard.reference());
+        }
+      }
+    }
+    return result;
+  }
+
+  /** Whether a convex shape and a simple polygon share a point (touching counts). */
+  static boolean intersects(TileShape convex, FloatPoint[] convexCorners, FloatPoint[] polygon) {
+    for (FloatPoint corner : convexCorners) {
+      if (insidePolygon(corner, polygon)) {
+        return true;
+      }
+    }
+    for (FloatPoint vertex : polygon) {
+      if (convex.contains(vertex)) {
+        return true;
+      }
+    }
+    for (int i = 0; i < convexCorners.length; i++) {
+      FloatPoint a = convexCorners[i];
+      FloatPoint b = convexCorners[(i + 1) % convexCorners.length];
+      for (int j = 0; j < polygon.length; j++) {
+        if (segmentsIntersect(a, b, polygon[j], polygon[(j + 1) % polygon.length])) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Even-odd test of a point against a simple polygon. */
+  static boolean insidePolygon(FloatPoint point, FloatPoint[] polygon) {
+    boolean inside = false;
+    for (int i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      FloatPoint pi = polygon[i];
+      FloatPoint pj = polygon[j];
+      if ((pi.y > point.y) != (pj.y > point.y)
+          && point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  private static boolean segmentsIntersect(FloatPoint a, FloatPoint b, FloatPoint c, FloatPoint d) {
+    double d1 = cross(c, d, a);
+    double d2 = cross(c, d, b);
+    double d3 = cross(a, b, c);
+    double d4 = cross(a, b, d);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+      return true;
+    }
+    return (d1 == 0 && onSegment(c, d, a))
+        || (d2 == 0 && onSegment(c, d, b))
+        || (d3 == 0 && onSegment(a, b, c))
+        || (d4 == 0 && onSegment(a, b, d));
+  }
+
+  private static double cross(FloatPoint origin, FloatPoint to, FloatPoint point) {
+    return (to.x - origin.x) * (point.y - origin.y) - (to.y - origin.y) * (point.x - origin.x);
+  }
+
+  private static boolean onSegment(FloatPoint a, FloatPoint b, FloatPoint point) {
+    return Math.min(a.x, b.x) <= point.x
+        && point.x <= Math.max(a.x, b.x)
+        && Math.min(a.y, b.y) <= point.y
+        && point.y <= Math.max(a.y, b.y);
   }
 
   /**

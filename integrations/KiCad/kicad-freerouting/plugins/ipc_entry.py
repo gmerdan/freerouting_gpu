@@ -46,6 +46,7 @@ for p in (here, plugins_dir, ipc_bridge_dir):
 
 from config import (
     API_JOB_TIMEOUT,
+    JVM_OPTIONS,
     API_POLL_INTERVAL,
     DEBUG_INPUT_JSON_FILENAME,
     DEBUG_JSON_DIR,
@@ -255,6 +256,7 @@ def run_pipeline(dialog: IpcRoutingDialog, args: argparse.Namespace) -> None:
 
             cmd = [
                 str(java_path),
+                *JVM_OPTIONS,
                 "-jar",
                 str(jar_path),
                 "--api_server.enabled=true",

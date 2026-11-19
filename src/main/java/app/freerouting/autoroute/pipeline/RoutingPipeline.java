@@ -104,18 +104,22 @@ public final class RoutingPipeline {
   }
 
   private void removeDanglingCopper() {
-    boolean routerRan =
-        this.job != null
-            && this.job.routerSettings != null
-            && this.job.routerSettings.getRunRouter()
-            && (this.job.routerSettings.autorouter.maxPasses == null
-                || this.job.routerSettings.autorouter.maxPasses > 0);
-    if (routerRan && this.job.board != null) {
+    if (this.job != null && routerRan(this.job.routerSettings) && this.job.board != null) {
       String line = DanglingCopper.remove(this.job.board, "the last stage");
       if (line != null) {
         this.job.logInfo(line);
       }
     }
+  }
+
+  /**
+   * Whether the autorouter ran under {@code settings}, as the routing stage decides it: a pass
+   * limit of 0 means no limit, the default.
+   */
+  static boolean routerRan(RouterSettings settings) {
+    return settings != null
+        && settings.getRunRouter()
+        && (settings.autorouter.maxPasses == null || settings.autorouter.maxPasses >= 0);
   }
 
   private void releaseExitStubs() {

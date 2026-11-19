@@ -499,6 +499,31 @@ final class AutorouteBatchLoop {
         } else {
           consecutiveNoImprovementPasses++;
 
+          // Last-mile rip-up goes first when few connections are left: when it removes
+          // something it restarts the count, and the one-time fanout recovery waits for the
+          // next plateau (it seldom connects anything on its own).
+          int incompleteNow = boardStatisticsAfter.connections.incompleteCount;
+          if (incompleteNow > 0
+              && incompleteNow <= LAST_MILE_INCOMPLETE_LIMIT
+              && lastMileAttempts < LAST_MILE_MAX_ATTEMPTS
+              && consecutiveNoImprovementPasses >= LAST_MILE_STAGNATION_PASSES) {
+            int removed = LastMileBlockerRipup.ripBlockers(router.board, router.ripupMemory);
+            lastMileAttempts++;
+            if (removed > 0) {
+              boardStatisticsAfter = new BoardStatistics(router.board);
+              boardScoreAfter = boardStatisticsAfter.getRouterScore(job.routerSettings);
+              lastBestScore = boardScoreAfter;
+              consecutiveNoImprovementPasses = 0;
+              alreadyRoutedBoardHashes.clear();
+              job.logInfo(
+                  "Last-mile rip-up removed "
+                      + removed
+                      + " blocking trace(s) or via(s) around "
+                      + incompleteNow
+                      + " remaining connection(s).");
+            }
+          }
+
           // One-time recovery for fanout-enabled jobs: aggressively remove tails, including
           // fanout vias, when score plateaus with remaining incompletes. This gives the
           // autorouter a chance to escape local dead-ends introduced by pre-fanout geometry
@@ -523,28 +548,6 @@ final class AutorouteBatchLoop {
                     + " -> "
                     + boardStatisticsAfter.connections.incompleteCount
                     + ".");
-          }
-
-          int incompleteNow = boardStatisticsAfter.connections.incompleteCount;
-          if (incompleteNow > 0
-              && incompleteNow <= LAST_MILE_INCOMPLETE_LIMIT
-              && lastMileAttempts < LAST_MILE_MAX_ATTEMPTS
-              && consecutiveNoImprovementPasses >= LAST_MILE_STAGNATION_PASSES) {
-            int removed = LastMileBlockerRipup.ripBlockers(router.board, router.ripupMemory);
-            lastMileAttempts++;
-            if (removed > 0) {
-              boardStatisticsAfter = new BoardStatistics(router.board);
-              boardScoreAfter = boardStatisticsAfter.getRouterScore(job.routerSettings);
-              lastBestScore = boardScoreAfter;
-              consecutiveNoImprovementPasses = 0;
-              alreadyRoutedBoardHashes.clear();
-              job.logInfo(
-                  "Last-mile rip-up removed "
-                      + removed
-                      + " blocking trace(s) or via(s) around "
-                      + incompleteNow
-                      + " remaining connection(s).");
-            }
           }
 
           if (stagnationPassLimit > 0 && consecutiveNoImprovementPasses >= stagnationPassLimit) {
@@ -702,6 +705,10 @@ final class AutorouteBatchLoop {
               + " connection(s) of nets that needed the neck before routed at the neck width without a class-width search, "
               + router.startNeckedFailed
               + " did not route.");
+    }
+
+    if (settings.autorouter != null && Boolean.TRUE.equals(settings.autorouter.rasterRescue)) {
+      job.logInfo(router.rescueSummary());
     }
 
     // Print all profiling results at the end of session

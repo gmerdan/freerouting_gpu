@@ -61,6 +61,17 @@ DEFAULT_FR_API_BASE_URL = f"http://{DEFAULT_FR_API_HOST}:{DEFAULT_FR_API_PORT}"
 # Minimum major version of Java required to run Freerouting.
 JAVA_MIN_MAJOR_VERSION = 25
 
+# JVM options for Freerouting: G1 sizes the heap by the data the routing job keeps rather than by
+# how fast it allocates, and returns idle memory to the system. Measured on a 4-layer board with no
+# heap limit: 3.8 GB peak instead of 7.4 GB, at the same speed.
+JVM_OPTIONS = [
+    "-XX:+UseG1GC",
+    "-XX:GCTimeRatio=4",
+    "-XX:MinHeapFreeRatio=10",
+    "-XX:MaxHeapFreeRatio=30",
+    "-XX:G1PeriodicGCInterval=10000",
+]
+
 # Folder where downloaded JREs are cached between sessions.
 JRE_CACHE_FOLDER = get_cache_dir() / "jre"
 JRE_TEMP_FOLDER = JRE_CACHE_FOLDER

@@ -23,6 +23,7 @@ from .api_client import FreeroutingApiClient
 logger = logging.getLogger("freerouting")
 
 from .config import (
+    JVM_OPTIONS,
     API_JOB_TIMEOUT, API_POLL_INTERVAL, API_SERVER_STARTUP_TIMEOUT,
     SAVE_DEBUG_JSON, DEBUG_JSON_DIR, DEBUG_INPUT_JSON_FILENAME, DEBUG_OUTPUT_JSON_FILENAME,
     LOG_DIR,
@@ -99,6 +100,7 @@ class JsonApiRouter:
 
         self.plugin.module_command = [
             str(self.plugin.java_path),
+            *JVM_OPTIONS,
             "-jar",
             str(self.plugin.module_path),
             "-host",

@@ -37,12 +37,14 @@ public class UnconnectedItemsReproductionTest extends RoutingFixtureTest {
       "Issue575-drc_Natural_Tone_Preamp_7_unconnected_items.dsn";
 
   /**
-   * Lower bounds for this board: the unconnected items reported by KiCad's own DRC, and the
-   * dangling tracks and vias documented in the reference freerouting DRC JSON.
+   * Lower bounds for this board: the unconnected items, dangling tracks and dangling vias reported
+   * by KiCad's own DRC (the reference KiCad DRC JSON). The dangling-track check tests a track end
+   * as KiCad does, so the 24 of the reference freerouting DRC JSON, which counted every end off a
+   * pad's centre, no longer apply.
    */
   private static final int EXPECTED_UNCONNECTED_NET_GROUPS = 7;
 
-  private static final int EXPECTED_DANGLING_TRACKS = 24;
+  private static final int EXPECTED_DANGLING_TRACKS = 5;
   private static final int EXPECTED_DANGLING_VIAS = 4;
 
   /** Resets global settings before the reproduction test. */
@@ -115,14 +117,14 @@ public class UnconnectedItemsReproductionTest extends RoutingFixtureTest {
     System.out.println("Dangling tracks detected: " + danglingTracks);
     System.out.println("Dangling vias   detected: " + danglingVias);
 
-    // The reference JSON documents 24 genuinely dangling tracks.
+    // KiCad's DRC reports 5 dangling tracks.
     // Normalization failures can push the actual count higher; we accept any
     // count >= the reference minimum to avoid false failures on harmless over-detection.
     assertTrue(
         danglingTracks >= EXPECTED_DANGLING_TRACKS,
         "DRC should detect at least "
             + EXPECTED_DANGLING_TRACKS
-            + " dangling tracks in this board (per reference JSON); "
+            + " dangling tracks in this board (per KiCad DRC); "
             + "actual="
             + danglingTracks
             + ".");
@@ -155,15 +157,16 @@ public class UnconnectedItemsReproductionTest extends RoutingFixtureTest {
             + unconnectedNetGroups
             + ".");
 
-    // Sample from reference JSON: GND/Top(2340), +5V/Top(1869), GND/Bottom(2372), +5V/Bottom(1802)
     Set<Integer> danglingTrackIds =
         allIssues.stream()
             .filter(ui -> "track_dangling".equals(ui.type))
             .map(ui -> ui.firstItem.getId())
             .collect(Collectors.toSet());
 
-    // Track 2433 ends inside a +5V pad, 0.5 um off its centre, and is connected like in KiCad.
-    int[] spotCheckIds = {2372, 2436};
+    // Two of the dangling tracks in the KiCad DRC JSON: GND/Bottom 0.1 mm at (170.098, 98.150)
+    // and Net-(J5-Pad1)/Top 0.0014 mm at (165.933, 110.346). Track 2433 ends inside a +5V pad,
+    // 0.5 um off its centre, and is connected like in KiCad.
+    int[] spotCheckIds = {2372, 1697};
     for (int trackId : spotCheckIds) {
       Item trackItem = board.getItem(trackId);
       assertNotNull(trackItem, "Track with ID " + trackId + " should exist in the board");

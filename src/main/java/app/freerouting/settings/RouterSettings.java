@@ -72,6 +72,14 @@ public class RouterSettings implements Serializable, Cloneable {
       alternate = {"conduction_is_obstacle", "planeAsObstacle", "conductionIsObstacle"})
   public Boolean planeAsObstacle;
 
+  /**
+   * Copper pours on signal layers that cover less than this percentage of the board's bounding box
+   * are obstacles for the traces and vias of other nets, as with {@link #planeAsObstacle} but for
+   * small pours only. 0 disables it.
+   */
+  @SerializedName("small_pour_obstacle_percent")
+  public Double smallPourObstaclePercent;
+
   /** Minimum amplitude for trace length tuning meanders in millimeters. */
   @SerializedName(
       value = "meander_min_amplitude_mm",
@@ -116,6 +124,31 @@ public class RouterSettings implements Serializable, Cloneable {
    */
   @SerializedName("neck_width_um")
   public Double neckWidthUm;
+
+  /**
+   * The narrowest trace the board allows, in micrometers (KiCad Board Setup > Constraints > Minimum
+   * track width, which the Specctra export does not carry). Automatic neckdown at pins, the
+   * micro-neckdown through tight gaps and the necked retries never narrow a trace below it.
+   * 0/absent = no minimum.
+   */
+  @SerializedName("min_trace_width_um")
+  public Double minTraceWidthUm;
+
+  /**
+   * How the connectivity of copper pours is computed: {@code legacy} (a coarse raster of the pour,
+   * pads as circles) or {@code kicad} (the fill as KiCad's zone filler makes it: zone clearance,
+   * minimum width, thermal reliefs and pad connections, priorities; with the zone settings of the
+   * {@code .kicad_board.json} given with the design).
+   */
+  @SerializedName("plane_model")
+  public String planeModel;
+
+  /**
+   * Run the computations that have a GPU implementation (the KiCad pour model's fill) on the GPU,
+   * through the native frgpu library, when one is available. Results are identical to the CPU.
+   */
+  @SerializedName("gpu_acceleration")
+  public Boolean gpuAcceleration;
 
   /**
    * Measure a pin's or via's copper (a circle, a pad polygon) where the search tree's octagons
@@ -771,6 +804,9 @@ public class RouterSettings implements Serializable, Cloneable {
     result.copperToEdgeClearanceUm = this.copperToEdgeClearanceUm;
     result.holeClearanceUm = this.holeClearanceUm;
     result.holeToHoleUm = this.holeToHoleUm;
+    result.minTraceWidthUm = this.minTraceWidthUm;
+    result.planeModel = this.planeModel;
+    result.gpuAcceleration = this.gpuAcceleration;
     result.clearanceToleranceUm = this.clearanceToleranceUm;
     result.drcEpsilonUm = this.drcEpsilonUm;
     result.meanderMinAmplitudeMm = this.meanderMinAmplitudeMm;
@@ -781,6 +817,7 @@ public class RouterSettings implements Serializable, Cloneable {
     result.meanderSingleSided = this.meanderSingleSided;
     result.planeNets = this.planeNets != null ? this.planeNets.clone() : null;
     result.planeAsObstacle = this.planeAsObstacle;
+    result.smallPourObstaclePercent = this.smallPourObstaclePercent;
     result.neckWidthUm = this.neckWidthUm;
     result.exactCopper = this.exactCopper;
     result.strictDrc = this.strictDrc;
@@ -809,6 +846,23 @@ public class RouterSettings implements Serializable, Cloneable {
   /** Returns the configured necking width in micrometres, or zero when disabled. */
   public double getNeckWidthUm() {
     return neckWidthUm != null && neckWidthUm > 0 ? neckWidthUm : 0;
+  }
+
+  /** Returns whether computations with a GPU implementation run on the GPU when available. */
+  public boolean getGpuAcceleration() {
+    return gpuAcceleration != null && gpuAcceleration;
+  }
+
+  /** Returns the pour connectivity model: "legacy" or "kicad". */
+  public String getPlaneModel() {
+    return planeModel == null || planeModel.isBlank()
+        ? "legacy"
+        : planeModel.trim().toLowerCase(java.util.Locale.ROOT);
+  }
+
+  /** Returns the narrowest trace width the board allows in micrometers, or 0 for no minimum. */
+  public double getMinTraceWidthUm() {
+    return minTraceWidthUm != null && minTraceWidthUm > 0 ? minTraceWidthUm : 0;
   }
 
   /** Sets the configured necking width in micrometres. */
