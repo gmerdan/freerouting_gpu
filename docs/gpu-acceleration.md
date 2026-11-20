@@ -204,12 +204,12 @@ Order: C2 (done), G1 (done), C1 (done), C3, then G2 and G3 as the main GPU routi
   `Padstack.getDrillRadius` guessed one (0.45 of the pad's smallest half size) for every padstack,
   surface-mount ones included. With a hole clearance set (the bench passes each board's, 0.25 mm)
   the router kept tracks further from small SMD pads than KiCad asks. It now guesses a drill only
-  for a padstack that can have a hole (hole only, one shape, or several layers). Measured on 895
-  of the 979 public boards (tags ends-base and smd-after, four jobs; the run was stopped there for
-  lack of memory): routes changed on 97, Freerouting unrouted 1024 to 992, KiCad unconnected 1870
-  to 1845 (20 boards lower, 17 higher), KiCad routing violations 1997 to 1944 (clearance 1103 to
-  1083), boards complete by KiCad 719 to 723, boards clean by the referee and KiCad 366 to 366
-  (6 lost, 6 gained). One new KiCad clearance violation: a large custom-shape pad without a net,
+  for a padstack that can have a hole (hole only, one shape, or several layers). Measured on all
+  979 public boards (tags ends-base and smd-after, four jobs): routes changed on 134,
+  Freerouting unrouted 1608 to 1516, KiCad unconnected 2735 to 2657 (38 boards lower, 25
+  higher), KiCad routing violations 2561 to 2445 (clearance 1270 to 1245), boards complete by
+  KiCad 738 to 745, boards clean by the referee and KiCad 374 to 375 (6 lost, 7 gained), vias
+  26620 to 26691. One new KiCad clearance violation: a large custom-shape pad without a net,
   which Freerouting's own check and the referee see as clear; KiCad's pad reaches about 0.09 mm
   further than the exported shape, and the guessed drill used to keep tracks that far away.
 
