@@ -12,6 +12,7 @@ import app.freerouting.board.trace.PolylineTrace;
 import app.freerouting.geometry.planar.FloatPoint;
 import app.freerouting.geometry.planar.IntOctagon;
 import app.freerouting.geometry.planar.Point;
+import app.freerouting.geometry.planar.Shape;
 import app.freerouting.geometry.planar.TileShape;
 import app.freerouting.logger.FRLogger;
 import app.freerouting.rules.Net;
@@ -343,8 +344,8 @@ public abstract class Trace extends Item implements Connectable, Serializable {
   /**
    * Returns true if an endpoint dangles, including traces with unsplit interior junctions. While
    * the board tests ends as KiCad does ({@link BasicBoard#pourEndsByFill}), an end that touches
-   * only pours their fill does not reach dangles too, and an end on a pad of the trace's net
-   * connects anywhere on the pad's copper (see {@link #isEndConnected}).
+   * only pours their fill does not reach dangles too, and an end that copper of the trace's net
+   * reaches is connected (see {@link #isEndConnected}).
    */
   @Override
   public boolean isTail() {
@@ -355,43 +356,95 @@ public abstract class Trace extends Item implements Connectable, Serializable {
   }
 
   /**
-   * Whether something connects this trace at its start or end, as KiCad tests a track's end: an
-   * item with a connection point there, a pour whose fill reaches the end point, or a pad or via of
-   * the trace's net whose copper the end lies on. A pour touches a trace wherever the end lies
-   * inside its outline, but with the KiCad pour model only its fill connects ({@link
-   * ConductionArea#fillsEnd}).
+   * Whether something connects this trace at its start or end, as KiCad's DRC tests a track's end:
+   * an item with a connection point there; a pour whose fill reaches the end (a pour touches a
+   * trace wherever the end lies inside its outline, but with the KiCad pour model only its fill
+   * connects, see {@link ConductionArea#fillsEnd}); a pad or via of the trace's net whose copper
+   * lies closer to the end than half the trace's width, anywhere on it, where Freerouting connects
+   * a trace only at a pad's centre; or a segment of another trace of the net whose copper lies that
+   * close. KiCad tests each straight segment of a trace as a track of its own and counts a segment
+   * of another trace that reaches both ends of it only for the end nearer to that segment's ends (a
+   * tie for the segment's end), so a short piece lying across one trace still dangles; a pad or via
+   * that reaches both ends connects both.
    *
    * @param start the start of the trace, else its end
    */
   public boolean isEndConnected(boolean start) {
     for (Item contact : start ? getStartContacts() : getEndContacts()) {
-      if (!(contact instanceof ConductionArea pour) || pour.fillsEnd(this, start)) {
+      if (contact instanceof ConductionArea pour
+          ? pour.fillsEnd(this, start)
+          : !(contact instanceof Trace)) {
         return true;
       }
     }
-    return liesOnPad(start ? firstCorner() : lastCorner());
+    Point corner = start ? firstCorner() : lastCorner();
+    if (corner == null || board == null) {
+      return false;
+    }
+    FloatPoint[] corners =
+        this instanceof PolylineTrace polylineTrace
+            ? polylineTrace.polyline().cornerApproxArr()
+            : new FloatPoint[] {firstCorner().toFloat(), lastCorner().toFloat()};
+    int n = corners.length;
+    if (n < 2) {
+      return false;
+    }
+    return reachedByCopper(
+        corner, start ? corners[0] : corners[n - 1], start ? corners[1] : corners[n - 2], !start);
   }
 
   /**
-   * Whether the point lies on the copper of a pad or via of this trace's net on its layer. KiCad
-   * connects a track whose end lies anywhere on a pad, where Freerouting connects it only at the
-   * pad's center.
+   * Whether a pad, via or trace segment of this trace's net reaches {@code end}, a free end of a
+   * segment of this trace whose other end is {@code other} (see {@link #isEndConnected}).
+   *
+   * @param tieToEnd whether a tie in nearness counts for {@code end}: it is the segment's end
    */
-  private boolean liesOnPad(Point point) {
-    if (point == null) {
-      return false;
-    }
+  private boolean reachedByCopper(
+      Point corner, FloatPoint end, FloatPoint other, boolean tieToEnd) {
+    int halfWidth = getHalfWidth();
     for (SearchTreeObject object :
-        board.overlappingObjects(TileShape.getInstance(point), this.layer)) {
-      if (object instanceof DrillItem drill
-          && drill.sharesNet(this)
-          && drill.isOnLayer(this.layer)
-          && drill.getShapeOnLayer(this.layer) != null
-          && drill.getShapeOnLayer(this.layer).contains(point)) {
-        return true;
+        board.overlappingObjects(
+            TileShape.getInstance(corner).boundingBox().offset(halfWidth + 1), this.layer)) {
+      if (!(object instanceof Item item) || item == this || !item.sharesNet(this)) {
+        continue;
+      }
+      if (item instanceof DrillItem drill && drill.isOnLayer(this.layer)) {
+        Shape copper = drill.getShapeOnLayer(this.layer);
+        if (copper != null && copper.distance(end) < halfWidth) {
+          return true;
+        }
+      } else if (item instanceof PolylineTrace trace && trace.getLayer() == this.layer) {
+        FloatPoint[] c = trace.polyline().cornerApproxArr();
+        double reach = trace.getHalfWidth() + halfWidth;
+        for (int j = 0; j + 1 < c.length; j++) {
+          if (segmentDistance(end, c[j], c[j + 1]) >= reach) {
+            continue;
+          }
+          if (segmentDistance(other, c[j], c[j + 1]) >= reach) {
+            return true;
+          }
+          double endNearness = Math.min(end.distance(c[j]), end.distance(c[j + 1]));
+          double otherNearness = Math.min(other.distance(c[j]), other.distance(c[j + 1]));
+          if (tieToEnd ? endNearness <= otherNearness : endNearness < otherNearness) {
+            return true;
+          }
+        }
       }
     }
     return false;
+  }
+
+  /** The distance from point to the segment from a to b. */
+  private static double segmentDistance(FloatPoint point, FloatPoint a, FloatPoint b) {
+    double dx = b.x - a.x;
+    double dy = b.y - a.y;
+    double lengthSquare = dx * dx + dy * dy;
+    double t =
+        lengthSquare == 0
+            ? 0
+            : Math.max(
+                0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquare));
+    return point.distance(new FloatPoint(a.x + t * dx, a.y + t * dy));
   }
 
   /** Returns whether another trace endpoint or drill center contacts this trace's interior. */

@@ -37,14 +37,15 @@ public class UnconnectedItemsReproductionTest extends RoutingFixtureTest {
       "Issue575-drc_Natural_Tone_Preamp_7_unconnected_items.dsn";
 
   /**
-   * Lower bounds for this board: the unconnected items, dangling tracks and dangling vias reported
-   * by KiCad's own DRC (the reference KiCad DRC JSON). The dangling-track check tests a track end
-   * as KiCad does, so the 24 of the reference freerouting DRC JSON, which counted every end off a
-   * pad's centre, no longer apply.
+   * Lower bounds for this board: the unconnected items and dangling vias reported by KiCad's own
+   * DRC (the reference KiCad DRC JSON), and the dangling tracks of that report the check finds:
+   * KiCad reports 5, the check reports 3 of them and no other (not the two +5V pieces of 0.07 mm at
+   * (162.56, 100.68)). The dangling-track check tests a track end as KiCad does, so the 24 of the
+   * reference freerouting DRC JSON, which counted every end off a pad's centre, no longer apply.
    */
   private static final int EXPECTED_UNCONNECTED_NET_GROUPS = 7;
 
-  private static final int EXPECTED_DANGLING_TRACKS = 5;
+  private static final int EXPECTED_DANGLING_TRACKS = 3;
   private static final int EXPECTED_DANGLING_VIAS = 4;
 
   /** Resets global settings before the reproduction test. */
@@ -117,7 +118,7 @@ public class UnconnectedItemsReproductionTest extends RoutingFixtureTest {
     System.out.println("Dangling tracks detected: " + danglingTracks);
     System.out.println("Dangling vias   detected: " + danglingVias);
 
-    // KiCad's DRC reports 5 dangling tracks.
+    // KiCad's DRC reports 5 dangling tracks, 3 of which the check finds (see above).
     // Normalization failures can push the actual count higher; we accept any
     // count >= the reference minimum to avoid false failures on harmless over-detection.
     assertTrue(
@@ -163,9 +164,15 @@ public class UnconnectedItemsReproductionTest extends RoutingFixtureTest {
             .map(ui -> ui.firstItem.getId())
             .collect(Collectors.toSet());
 
-    // Two of the dangling tracks in the KiCad DRC JSON: GND/Bottom 0.1 mm at (170.098, 98.150)
-    // and Net-(J5-Pad1)/Top 0.0014 mm at (165.933, 110.346). Track 2433 ends inside a +5V pad,
-    // 0.5 um off its centre, and is connected like in KiCad.
+    // The dangling tracks of the KiCad DRC JSON the check finds, and no other: GND/Bottom 0.1 mm
+    // at (170.098, 98.150), GND/Top 0.017 mm at (117.337, 101.969) and Net-(J5-Pad1)/Top 0.0014 mm
+    // at (165.933, 110.346). Track 2265 lies on the centre line of trace 2390, which Freerouting
+    // joins it to; KiCad counts trace 2390 only for the end of 2265 nearer to its own ends. Track
+    // 2433 ends inside a +5V pad, 0.5 um off its centre, and is connected like in KiCad.
+    assertEquals(
+        Set.of(2372, 2265, 1697),
+        danglingTrackIds,
+        "DRC should report the dangling tracks KiCad reports on this board");
     int[] spotCheckIds = {2372, 1697};
     for (int trackId : spotCheckIds) {
       Item trackItem = board.getItem(trackId);

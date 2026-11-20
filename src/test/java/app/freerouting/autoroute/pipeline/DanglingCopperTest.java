@@ -173,6 +173,78 @@ class DanglingCopperTest {
   }
 
   @Test
+  void traceEndingWithinHalfItsWidthOfPadStays() {
+    int n1 = net("N1");
+    int halfWidth = 100; // trace() inserts traces 200 wide
+    int padEdge = p(16700, 3000).x; // B-1 has a radius of 300
+    int y = p(16700, 3000).y;
+    // KiCad joins a track end to a pad it lies within half the track width of.
+    PolylineTrace near =
+        trace(0, n1, FixedState.UNFIXED, centre("A"), new IntPoint(padEdge - halfWidth / 2, y));
+    assertTrue(near.isTail(), "the end lies off the pad");
+    board.setPourEndsByFill(true);
+    assertTrue(near.isEndConnected(false));
+    board.setPourEndsByFill(false);
+
+    assertNull(DanglingCopper.remove(board, "the test"));
+
+    assertTrue(near.isOnTheBoard());
+    PolylineTrace far =
+        trace(
+            0,
+            n1,
+            FixedState.UNFIXED,
+            centre("A"),
+            new IntPoint(padEdge - 2 * halfWidth, y + 4 * halfWidth));
+    board.setPourEndsByFill(true);
+    assertFalse(far.isEndConnected(false), "farther than half the width, the end dangles");
+    board.setPourEndsByFill(false);
+  }
+
+  @Test
+  void traceEndingOnAnotherTracesCopperStays() {
+    int n1 = net("N1");
+    int y = p(10000, 3000).y;
+    PolylineTrace fromA = trace(0, n1, FixedState.UNFIXED, centre("A"), p(12000, 3000));
+    // The end lies on the copper of fromA, 150 off its centre line: Freerouting does not join it,
+    // KiCad does (the two traces are 200 wide).
+    IntPoint offLine = new IntPoint(p(10000, 3000).x, y + 150);
+    PolylineTrace fromB = trace(0, n1, FixedState.UNFIXED, centre("B"), offLine);
+    assertTrue(fromB.isTail());
+    board.setPourEndsByFill(true);
+    assertFalse(fromB.isTail());
+    assertFalse(fromA.isTail(), "the end of fromA lies on the copper of fromB");
+    board.setPourEndsByFill(false);
+
+    assertNull(DanglingCopper.remove(board, "the test"));
+
+    assertTrue(fromA.isOnTheBoard());
+    assertTrue(fromB.isOnTheBoard());
+  }
+
+  @Test
+  void shortPieceAcrossOneTraceGoes() {
+    int n1 = net("N1");
+    PolylineTrace route = trace(0, n1, FixedState.UNFIXED, centre("A"), centre("B"));
+    // Both ends of the piece lie on the copper of the route: it joins only the end nearer to the
+    // route's ends, as KiCad counts it, so the other end dangles.
+    IntPoint onLine = p(10000, 3000);
+    PolylineTrace piece =
+        trace(0, n1, FixedState.UNFIXED, onLine, new IntPoint(onLine.x, onLine.y + 50));
+    board.setPourEndsByFill(true);
+    assertTrue(piece.isEndConnected(true));
+    assertFalse(piece.isEndConnected(false));
+    board.setPourEndsByFill(false);
+    int openCount = open();
+
+    assertNotNull(DanglingCopper.remove(board, "the test"));
+
+    assertFalse(piece.isOnTheBoard());
+    assertTrue(route.isOnTheBoard());
+    assertEquals(openCount, open());
+  }
+
+  @Test
   void fixedCopperStays() {
     int n1 = net("N1");
     PolylineTrace placed = trace(0, n1, FixedState.USER_FIXED, centre("A"), p(8000, 5000));

@@ -191,6 +191,15 @@ Order: C2 (done), G1 (done), C1 (done), C3, then G2 and G3 as the main GPU routi
   unconnected 1107 to 1104 (3 lower, 1 higher), vias and Freerouting violations unchanged.
   Freerouting's own unrouted count rose by one on two boards, where the refreshed pour
   connectivity finds a connection open that KiCad reported open before too.
+  A track end also counts as joined as KiCad's DRC counts it: a pad or via within half the
+  track's width of the end, or another track of the net there; a track that reaches both ends of
+  a short piece joins only the end nearer to its own ends (tag ends-base). On the same 184
+  boards, routes are identical on 160 and the other 24 differ only in what the cleanup removes:
+  KiCad unconnected 1104 to 1103, `via_dangling` 193 to 190, `track_dangling` 202 to 201,
+  Freerouting unrouted and vias unchanged. On all 979 public boards against cycle-after (no
+  cleanup): `track_dangling` 463 to 232 (lower on 127 boards, higher on none), boards clean by
+  the referee and KiCad 353 to 374, KiCad unconnected 2739 to 2735 (3 lower, none higher), vias
+  26623 to 26620.
 
 ## G2 design: GPU global router
 
