@@ -200,6 +200,18 @@ Order: C2 (done), G1 (done), C1 (done), C3, then G2 and G3 as the main GPU routi
   cleanup): `track_dangling` 463 to 232 (lower on 127 boards, higher on none), boards clean by
   the referee and KiCad 353 to 374, KiCad unconnected 2739 to 2735 (3 lower, none higher), vias
   26623 to 26620.
+- **No guessed drill for surface-mount pads (done).** A DSN from KiCad carries no pad drills, and
+  `Padstack.getDrillRadius` guessed one (0.45 of the pad's smallest half size) for every padstack,
+  surface-mount ones included. With a hole clearance set (the bench passes each board's, 0.25 mm)
+  the router kept tracks further from small SMD pads than KiCad asks. It now guesses a drill only
+  for a padstack that can have a hole (hole only, one shape, or several layers). Measured on 895
+  of the 979 public boards (tags ends-base and smd-after, four jobs; the run was stopped there for
+  lack of memory): routes changed on 97, Freerouting unrouted 1024 to 992, KiCad unconnected 1870
+  to 1845 (20 boards lower, 17 higher), KiCad routing violations 1997 to 1944 (clearance 1103 to
+  1083), boards complete by KiCad 719 to 723, boards clean by the referee and KiCad 366 to 366
+  (6 lost, 6 gained). One new KiCad clearance violation: a large custom-shape pad without a net,
+  which Freerouting's own check and the referee see as clear; KiCad's pad reaches about 0.09 mm
+  further than the exported shape, and the guessed drill used to keep tracks that far away.
 
 ## G2 design: GPU global router
 

@@ -163,9 +163,20 @@ public class Padstack implements Comparable<Padstack>, ItemInfoPrinter.Printable
         }
       }
     }
-    result = getSmallestRadius() * 0.45;
+    result = mayHaveHole() ? getSmallestRadius() * 0.45 : 0.0;
     cachedDrillRadius = result;
     return cachedDrillRadius;
+  }
+
+  /**
+   * Whether this padstack may have a drilled hole when its drill size is not known: it spans
+   * several layers, is a bare hole, or the board has one layer only (where a through-hole pad spans
+   * one layer too). A padstack on one layer of a board with several, an SMD pad, has none: a
+   * guessed drill (KiCad's Specctra export gives pads none) made the hole clearance keep copper
+   * further from small SMD pads than their copper clearance does.
+   */
+  private boolean mayHaveHole() {
+    return holeOnly || shapes.length <= 1 || fromLayer() < toLayer();
   }
 
   private double getSmallestRadius() {

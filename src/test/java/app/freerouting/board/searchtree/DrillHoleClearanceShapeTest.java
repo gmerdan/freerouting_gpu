@@ -129,6 +129,38 @@ class DrillHoleClearanceShapeTest {
   }
 
   @Test
+  void smdPadHasNoHoleToKeepClearOf() throws Exception {
+    RoutingBoard board = DsnTestFixtures.loadBoard(FIXTURE);
+    Pin smd = null;
+    for (Pin pin : board.getPins()) {
+      var padstack = pin.getPadstack();
+      if (padstack != null
+          && padstack.boardLayerCount() > 1
+          && padstack.fromLayer() == padstack.toLayer()
+          && padstack.getExplicitDrillRadius() == null
+          && pin.tileShapeCount() > 0) {
+        smd = pin;
+        break;
+      }
+    }
+    assumeTrue(smd != null, "fixture must contain an SMD pad");
+    // The DSN gives pads no drill size: an SMD pad gets none guessed.
+    assertEquals(0.0, smd.getPadstack().getDrillRadius());
+
+    board.rules.setHoleClearance(0);
+    TileShape[] without = new ShapeSearchTree45Degree(board, 0).calculateTreeShapes(smd);
+    board.rules.setHoleClearance(HOLE_CLEARANCE_BOARD_UNITS);
+    TileShape[] with = new ShapeSearchTree45Degree(board, 0).calculateTreeShapes(smd);
+    assertEquals(without.length, with.length);
+    for (int i = 0; i < without.length; i++) {
+      if (without[i] != null) {
+        assertEquals(boxArea(without[i]), boxArea(with[i]), "the SMD pad keeps its shape");
+      }
+    }
+    board.rules.setHoleClearance(0);
+  }
+
+  @Test
   void zeroHoleClearanceKeepsLegacyShapes() throws Exception {
     RoutingBoard board = DsnTestFixtures.loadBoard(FIXTURE);
     List<DrillItem> items = drilledItems(board);
