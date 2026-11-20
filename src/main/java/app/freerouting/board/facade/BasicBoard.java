@@ -219,6 +219,25 @@ public class BasicBoard implements Serializable {
     }
   }
 
+  /**
+   * Records that {@code item} is about to change in place, as its removal would: the change journal
+   * gets the place it leaves and the routing ledger counts its nets again. Pair it with {@link
+   * #noteChangedInPlace} after the change. An insertion or a removal records itself; an item
+   * changed in place (a via shoved, two traces joined, a trace shortened) recorded nothing, so the
+   * caches that trust the journal, such as a pour's connectivity ({@link
+   * ConductionArea#getFractureResult}), kept describing copper that had moved.
+   */
+  public void noteChangingInPlace(Item item) {
+    incrementRevision(item);
+    routingLedger().noteRemoved(item);
+  }
+
+  /** Records that {@code item} has changed in place, as its insertion would (see above). */
+  public void noteChangedInPlace(Item item) {
+    incrementRevision(item);
+    routingLedger().noteInserted(item);
+  }
+
   /** Where the board changed, by revision (see {@link BoardChangeJournal}). */
   public BoardChangeJournal changeJournal() {
     BoardChangeJournal journal = this.changeJournal;

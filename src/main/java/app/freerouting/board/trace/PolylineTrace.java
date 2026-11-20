@@ -342,6 +342,10 @@ public class PolylineTrace extends Trace implements Serializable {
     // Determine whether both traces have entries in the default search tree.
     // If either is missing, the optimised merge_entries_in_front path will NPE,
     // so we fall back to the safe full-remove + re-insert path in that case.
+    boolean inPlace = this.isOnTheBoard();
+    if (inPlace) {
+      board.noteChangingInPlace(this);
+    }
     boolean hasTreeEntries = PolylineTraceSearchTreeAdapter.hasDefaultEntries(this, otherTrace);
     if (joinedPolyline.lines.length != newLineCount || !hasTreeEntries) {
       // consecutive parallel lines were skipped at the join location OR a trace
@@ -358,6 +362,9 @@ public class PolylineTrace extends Trace implements Serializable {
           otherTrace, this, joinedPolyline, otherLines.length - 3, toNo);
       otherTrace.clearSearchTreeEntries();
       this.lines = joinedPolyline;
+    }
+    if (inPlace) {
+      board.noteChangedInPlace(this);
     }
     if (this.lines.lines.length < 3) {
       board.removeItem(this);
@@ -466,6 +473,10 @@ public class PolylineTrace extends Trace implements Serializable {
     // Determine whether both traces have entries in the default search tree.
     // If either is missing, the optimised merge_entries_at_end path will NPE,
     // so we fall back to the safe full-remove + re-insert path in that case.
+    boolean inPlace = this.isOnTheBoard();
+    if (inPlace) {
+      board.noteChangingInPlace(this);
+    }
     boolean hasTreeEntries = PolylineTraceSearchTreeAdapter.hasDefaultEntries(this, otherTrace);
     if (joinedPolyline.lines.length != newLineCount || !hasTreeEntries) {
       // consecutive parallel lines were skipped at the join location OR a trace
@@ -482,6 +493,9 @@ public class PolylineTrace extends Trace implements Serializable {
           otherTrace, this, joinedPolyline, thisLines.length - 3, toNo);
       otherTrace.clearSearchTreeEntries();
       this.lines = joinedPolyline;
+    }
+    if (inPlace) {
+      board.noteChangedInPlace(this);
     }
     if (this.lines.lines.length < 3) {
       board.removeItem(this);
@@ -1020,9 +1034,11 @@ public class PolylineTrace extends Trace implements Serializable {
     }
     int keepAtStartCount = Math.max(indexOfFirstDifferentLine - 2, 0);
     int keepAtEndCount = Math.max(newPolyline.lines.length - indexOfLastDifferentLine - 3, 0);
+    board.noteChangingInPlace(this);
     PolylineTraceSearchTreeAdapter.changeEntries(
         this, newPolyline, keepAtStartCount, keepAtEndCount);
     lines = newPolyline;
+    board.noteChangedInPlace(this);
 
     // let the observers synchronize the changes
     if ((board.communication != null) && (board.communication.observers != null)) {

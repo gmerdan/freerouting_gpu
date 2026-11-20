@@ -212,6 +212,21 @@ Order: C2 (done), G1 (done), C1 (done), C3, then G2 and G3 as the main GPU routi
   26620 to 26691. One new KiCad clearance violation: a large custom-shape pad without a net,
   which Freerouting's own check and the referee see as clear; KiCad's pad reaches about 0.09 mm
   further than the exported shape, and the guessed drill used to keep tracks that far away.
+- **In-place changes reach the change journal (done).** A via shoved, two traces joined, a trace
+  shortened or an item's nets or clearance class changed now raise the board revision and record
+  the place they leave and the place they take (`BasicBoard.noteChangingInPlace` and
+  `noteChangedInPlace`), as a removal and an insertion do. Before, they recorded nothing, so a
+  pour's cached connectivity could describe copper that had moved and Freerouting undercounted
+  unrouted connections. Measured on all 979 public boards (tags smd-after and stale-after, four
+  jobs): routes changed on 111, boards complete by KiCad 745 to 749 (5 lost, 9 gained), boards
+  clean by the referee and KiCad 375 to 377 (4 lost, 6 gained), KiCad unconnected 2657 to 2636
+  (23 boards lower, 17 higher), vias 26691 to 26312. On the changed boards KiCad routing
+  violations fell from 562 to 527 (`via_dangling` 35 fewer, `track_dangling` 8 more, clearance
+  3 fewer, hole clearance 4 fewer, copper to edge 10 fewer) and pour violations rose
+  from 265 to 288 (`starved_thermal` 23 more); the KiCad differences on boards with identical
+  routes (`items_not_allowed` 103 more on four boards, 3 shorts on one) are the judge's noise.
+  Freerouting unrouted 1516 to 1525; it now differs from KiCad's unconnected count by 1307 in
+  total instead of 1335, and calls 55 boards complete that KiCad does not, instead of 62.
 
 ## G2 design: GPU global router
 

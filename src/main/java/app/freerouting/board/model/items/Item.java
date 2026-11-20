@@ -333,9 +333,11 @@ public abstract class Item
   /** Translates this item by vector in the board. */
   public void moveBy(Vector vector) {
     board.itemList.saveForUndo(this);
+    board.noteChangingInPlace(this);
     board.searchTreeManager.remove(this);
     this.translateBy(vector);
     board.searchTreeManager.insert(this);
+    board.noteChangedInPlace(this);
     if (this instanceof Pin) {
       board.invalidateEdgePinNetCache();
     }
@@ -1244,12 +1246,19 @@ public abstract class Item
       FRLogger.warn("Item.set_clearance_class_no: index out of range");
       return;
     }
+    boolean onBoard = this.board != null && this.isOnTheBoard();
+    if (onBoard) {
+      this.board.noteChangingInPlace(this);
+    }
     clearanceClassIndex = index;
     this.clearDerivedData();
     if (this.board != null && this.board.searchTreeManager.isClearanceCompensationUsed()) {
       // reinsert the item into the search tree, because the compensated shape has changed.
       this.board.searchTreeManager.remove(this);
       this.board.searchTreeManager.insert(this);
+    }
+    if (onBoard) {
+      this.board.noteChangedInPlace(this);
     }
   }
 
@@ -1284,6 +1293,7 @@ public abstract class Item
     }
     if (this.board != null) {
       this.board.noteNetAssignmentChanged();
+      noteNetsChangedInPlace();
     }
     if (this instanceof Pin) {
       board.invalidateEdgePinNetCache();
@@ -1302,9 +1312,20 @@ public abstract class Item
     this.netNumbers = netNumbers.clone();
     if (this.board != null) {
       this.board.noteNetAssignmentChanged();
+      noteNetsChangedInPlace();
     }
     if (this instanceof Pin) {
       board.invalidateEdgePinNetCache();
+    }
+  }
+
+  /**
+   * Records the place of this item as changed after its nets changed on the board, so the
+   * connectivity of the pours around it is worked out again.
+   */
+  private void noteNetsChangedInPlace() {
+    if (this.isOnTheBoard()) {
+      this.board.incrementRevision(this);
     }
   }
 
