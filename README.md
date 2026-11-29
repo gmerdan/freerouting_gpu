@@ -13,6 +13,33 @@
 
 <br/>
 
+## About this fork
+
+This fork (branch `gpu-accel`) adds GPU acceleration (CUDA), a pour model that follows KiCad's zone fill, and other routing changes. Details: [docs/gpu-acceleration.md](docs/gpu-acceleration.md).
+
+### Test results
+
+979 public boards (PCBench Tier A and B), routed by upstream Freerouting (`12f085e6efa0`, master of 2026-11-16) and by this fork (code of commit `05cc028ba`, with `--router.plane_model=kicad --router.gpu_acceleration=true --router.autorouter.parallel_fallbacks=true --router.autorouter.raster_rescue=true --router.small_pour_obstacle_percent=2`). Both got the same input files, a 30-minute job timeout and an 8 GB heap, 4 boards at a time, on one machine (Intel Core Ultra 9 285K, 64 GB, NVIDIA GeForce RTX 5080, Windows 11, Java 25). Each result was imported into KiCad 10 and checked with its DRC after refilling the zones. Measured with `scripts/benchmark/compare_upstream.py`.
+
+| | upstream | this fork |
+|---|---|---|
+| Boards complete (KiCad finds no open connection) | 420 | 749 |
+| Boards complete and clean (also no clearance violation by Freerouting, upstream's DRC or KiCad, and no pour problem) | 252 | 376 |
+| Failed runs | 6 | 0 |
+| KiCad unconnected items | 5249 | 2634 |
+| New KiCad routing violations | 6080 | 2514 |
+| KiCad pour problems (isolated copper, starved thermals) | 1643 | 1258 |
+| Clearance violations by upstream's DRC | 1773 | 1344 |
+| Vias | 25233 | 26224 |
+| Wire length | 792.4 m | 804.5 m |
+| Wall time, all boards | 82229 s | 50419 s |
+
+Counts are totals over the 978 boards that both routed; complete, clean and failed are over all 979. Over the 973 boards where neither failed, the fork is 1.30 times as fast (geometric mean of the per-board wall time ratios).
+
+- The fork uses 3.9% more vias and 1.5% more wire.
+- Upstream's DRC reports more open connections for the fork (4524 against 3719). It reads pours coarsely; KiCad, which refills them, reports the fork with half as many.
+- The two runs were made on different days (upstream 2026-11-16, fork 2026-11-20). Upstream boards that were routed while the machine was busy were routed again.
+
 [**Download installers for Windows, Linux, and macOS here.**](https://github.com/freerouting/freerouting/releases)
 
 > [!IMPORTANT]
