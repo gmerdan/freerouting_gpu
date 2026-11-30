@@ -129,7 +129,12 @@ Order: C2 (done), G1 (done), C1 (done), C3, then G2 and G3 as the main GPU routi
     unconnected 129 → 131, new routing DRC 37 → 48. Of the 11 new findings, 10 are dead vias of
     stalled routing and 1 is a pad's own clearance, which the DSN export does not carry.
   - Off, the routes are byte-identical to before; on, they are deterministic.
-  - The Tier A and B comparison runs both, to decide on 979 boards.
+  - On the 979 Tier A and B boards, against the same code with the experiment off (both the build
+    of `05cc028ba`): starved thermals 1201 → 521 (307 boards lower, 53 higher), complete and clean
+    376 → 462, but complete 749 → 738 (17 lost, mostly to one open connection each, 6 gained),
+    KiCad unconnected 2636 → 2701, new routing DRC 2514 → 2488, vias +0.5%. On the 698 boards
+    that finished before another routing job shared the machine, wall time rose by 6% (geometric
+    mean); the later boards' times are not comparable.
 - **G1 on the GPU (done, `router.gpu_acceleration=true`).** `frgpu_pour_run` executes the same job
   in CUDA. It is bit-identical to the Java reference (unit tests with random jobs, and all 66 pours
   of four real boards), and routing runs with it produce byte-identical routes, so the switch
