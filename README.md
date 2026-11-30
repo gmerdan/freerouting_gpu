@@ -19,26 +19,49 @@ This fork (branch `gpu-accel`) adds GPU acceleration (CUDA), a pour model that f
 
 ### Test results
 
-979 public boards (PCBench Tier A and B), routed by upstream Freerouting (`12f085e6efa0`, master of 2026-11-16) and by this fork (code of commit `05cc028ba`, with `--router.plane_model=kicad --router.gpu_acceleration=true --router.autorouter.parallel_fallbacks=true --router.autorouter.raster_rescue=true --router.small_pour_obstacle_percent=2`). Both got the same input files, a 30-minute job timeout and an 8 GB heap, 4 boards at a time, on one machine (Intel Core Ultra 9 285K, 64 GB, NVIDIA GeForce RTX 5080, Windows 11, Java 25). Each result was imported into KiCad 10 and checked with its DRC after refilling the zones. Measured with `scripts/benchmark/compare_upstream.py`.
+**Summary.** On 979 public KiCad boards, judged by KiCad's own DRC, this fork completes 749 boards against upstream's 420. It leaves about half as many open connections, makes less than half as many new routing violations, and is about twice as fast on boards that take upstream 10 seconds or more. It is slightly slower on small boards, uses more vias and wire, and still leaves many starved thermal reliefs.
 
-| | upstream | this fork |
+| | upstream | this fork | boards better / worse with the fork |
+|---|---|---|---|
+| Boards complete (KiCad finds no open connection) | 420 | 749 | 336 / 7 |
+| Boards complete and clean (no clearance violation by Freerouting, upstream's DRC or KiCad, no pour problem) | 252 | 376 | |
+| Failed runs | 6 | 0 | |
+| KiCad unconnected items | 5249 | 2634 | 485 / 42 |
+| New KiCad routing violations | 6080 | 2514 | 283 / 59 |
+| KiCad pour problems (starved thermal reliefs, isolated copper) | 1643 | 1258 | 232 / 115 |
+| Clearance violations by upstream's DRC | 1773 | 1344 | 67 / 13 |
+| Vias | 25233 | 26224 (+3.9%) | 252 / 377 |
+| Wire length | 792.4 m | 804.5 m (+1.5%) | 258 / 518 |
+
+| Upstream wall time per board | boards | fork speed (upstream time / fork time, geometric mean) |
 |---|---|---|
-| Boards complete (KiCad finds no open connection) | 420 | 749 |
-| Boards complete and clean (also no clearance violation by Freerouting, upstream's DRC or KiCad, and no pour problem) | 252 | 376 |
-| Failed runs | 6 | 0 |
-| KiCad unconnected items | 5249 | 2634 |
-| New KiCad routing violations | 6080 | 2514 |
-| KiCad pour problems (isolated copper, starved thermals) | 1643 | 1258 |
-| Clearance violations by upstream's DRC | 1773 | 1344 |
-| Vias | 25233 | 26224 |
-| Wire length | 792.4 m | 804.5 m |
-| Wall time, all boards | 82229 s | 50419 s |
+| under 10 s | 538 | 0.93x |
+| 10 to 60 s | 222 | 1.85x |
+| 60 to 600 s | 190 | 2.09x |
+| 600 s and more | 23 | 1.99x |
+| all | 973 | 1.30x |
 
-Counts are totals over the 978 boards that both routed; complete, clean and failed are over all 979. Over the 973 boards where neither failed, the fork is 1.30 times as fast (geometric mean of the per-board wall time ratios).
+Totals are over the 978 boards both routed; complete, clean and failed are over all 979; the per-board comparisons and speeds are over the 973 boards where neither run failed.
 
-- The fork uses 3.9% more vias and 1.5% more wire.
+**Examples** (crops of the routed boards with KiCad's DRC findings: yellow, open connection; white, new routing violation; orange, starved thermal relief):
+
+| upstream | this fork |
+|---|---|
+| ![rxadc_14, upstream](assets/fork-results/rxadc_14-upstream.png) | ![rxadc_14, this fork](assets/fork-results/rxadc_14-fork.png) |
+| rxadc_14 (4 layers): 6 open connections, 4 new routing violations, 230 s | No open connection, no new routing violation, 13 s |
+| ![R1002, upstream](assets/fork-results/r1002-upstream.png) | ![R1002, this fork](assets/fork-results/r1002-fork.png) |
+| R1002 (2 layers): complete, 3 new routing violations (track width), 1 starved thermal relief, 14 s | 3 open connections, no new routing violation, 40 s: one of the 7 boards upstream completes and the fork does not |
+| ![S4A Mini, upstream](assets/fork-results/s4a-mini-upstream.png) | ![S4A Mini, this fork](assets/fork-results/s4a-mini-fork.png) |
+| S4A Mini board (2 layers): 1 open connection, 4 starved thermal reliefs on the whole board | Complete, but 8 starved thermal reliefs: on the bottom layer a +5V track and a signal track run on both sides of four ground pins on the left edge and block their spokes |
+
+**Drawbacks and limits**
+
+- Small boards are slower (0.93x below 10 s), and the fork uses more vias and wire.
+- Starved thermal reliefs remain common: the router does not keep other nets' tracks out of a ground pad's spokes. An experiment that reserves them is off by default.
 - Upstream's DRC reports more open connections for the fork (4524 against 3719). It reads pours coarsely; KiCad, which refills them, reports the fork with half as many.
-- The two runs were made on different days (upstream 2026-11-16, fork 2026-11-20). Upstream boards that were routed while the machine was busy were routed again.
+- The fork ran with all its options on and also read each board's `.kicad_board.json` (zone fill settings, courtyards) and minimum track width, which upstream cannot read. The results show the fork's whole setup, not the GPU alone. Only KiCad boards were tested.
+
+**Setup.** Upstream Freerouting `12f085e6efa0` (master of 2026-11-16) against this fork's code of commit `05cc028ba` with `--router.plane_model=kicad --router.gpu_acceleration=true --router.autorouter.parallel_fallbacks=true --router.autorouter.raster_rescue=true --router.small_pour_obstacle_percent=2`. Both got the same DSN files (PCBench Tier A and B, exported with their pours), a 30-minute job timeout and an 8 GB heap, 4 boards at a time, on one machine (Intel Core Ultra 9 285K, 64 GB, NVIDIA GeForce RTX 5080, Windows 11, Java 25). Each result was imported into KiCad 10 and checked with its DRC after refilling the zones. The two runs were made on different days (upstream 2026-11-16, fork 2026-11-20); upstream boards routed while the machine was busy were routed again. Measured with `scripts/benchmark/compare_upstream.py`. Example boards: [rxadc_14](https://github.com/emeb/rxadc_14) by emeb (MIT), [R1002](https://github.com/pluggee/R1002) by pluggee (GPL-3.0), [S4A-Mini-board](https://github.com/SindormirNet/S4A-Mini-board) by SindormirNet (GPL-3.0).
 
 [**Download installers for Windows, Linux, and macOS here.**](https://github.com/freerouting/freerouting/releases)
 
