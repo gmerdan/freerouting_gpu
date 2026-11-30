@@ -227,6 +227,12 @@ Order: C2 (done), G1 (done), C1 (done), C3, then G2 and G3 as the main GPU routi
   routes (`items_not_allowed` 103 more on four boards, 3 shorts on one) are the judge's noise.
   Freerouting unrouted 1516 to 1525; it now differs from KiCad's unconnected count by 1307 in
   total instead of 1335, and calls 55 boards complete that KiCad does not, instead of 62.
+  The `starved_thermal` rise is route churn, not an effect of the fix: on the changed boards
+  172 starved pads appeared and 150 went (26 boards up, 19 down; the SMD fix moved it by 17
+  the other way). A pad turns starved when other nets' copper comes within its thermal reach
+  (66 of 108 pads whose own tracks did not change) and recovers when it leaves (61 of 89).
+  The pour model counts a pad with one spoke as connected, so the router does not steer clear
+  of spokes in either run.
 
 ## G2 design: GPU global router
 
