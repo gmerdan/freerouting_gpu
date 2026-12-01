@@ -719,12 +719,12 @@ public class PolylineTrace extends Trace implements Serializable {
             }
           }
           if (!ignoreAreas
-              && this.getStartContacts().contains(foundItem)
-              && this.getEndContacts().contains(foundItem)
+              && this.getStartContacts().contains(foundArea)
+              && this.getEndContacts().contains(foundArea)
               && foundArea.joinsEnds(this)) {
             // this trace can be removed because of cycle with conduction area (whose fill joins
             // both its ends: with the KiCad pour model, a pad the fill does not reach is connected
-            // by this trace alone)
+            // by this trace alone; a fractured plane joins them only on a common island)
             board.removeItem(this);
             return result;
           }

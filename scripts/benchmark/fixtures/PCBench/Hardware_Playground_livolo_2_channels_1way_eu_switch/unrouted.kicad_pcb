@@ -3073,5 +3073,32 @@
   
   
   
-
+  (zone (net 2) (net_name GND) (layer F.Cu) (tstamp 0) (hatch edge 0.508)
+    (connect_pads (clearance 0.38))
+    (min_thickness 0.254)
+    (fill yes (arc_segments 32) (thermal_gap 0.38) (thermal_bridge_width 0.38) (smoothing fillet) (radius 0.5))
+    (polygon
+      (pts
+        (xy 120.7 70.1) (xy 164 70.1) (xy 164 113.8) (xy 120.7 113.8)
+      )
+    )
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+  )
 )

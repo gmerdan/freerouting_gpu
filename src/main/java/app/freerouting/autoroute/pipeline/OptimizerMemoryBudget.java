@@ -1,9 +1,6 @@
 package app.freerouting.autoroute.pipeline;
 
-import java.lang.management.ManagementFactory;
-import java.lang.management.MemoryPoolMXBean;
-import java.lang.management.MemoryType;
-import java.lang.management.MemoryUsage;
+import app.freerouting.util.RuntimeTelemetryProvider;
 
 /**
  * Bounds the optimizer's worker threads by the heap. Each worker keeps its own deep copy of the
@@ -55,23 +52,6 @@ final class OptimizerMemoryBudget {
    * the JVM does not tell; 0 if neither is available (a stripped runtime).
    */
   static long liveHeap() {
-    try {
-      long afterGc = 0;
-      for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
-        if (pool.getType() != MemoryType.HEAP) {
-          continue;
-        }
-        MemoryUsage usage = pool.getCollectionUsage();
-        if (usage != null) {
-          afterGc += usage.getUsed();
-        }
-      }
-      if (afterGc > 0) {
-        return afterGc;
-      }
-      return ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
-    } catch (Throwable e) {
-      return 0;
-    }
+    return Math.max(0L, RuntimeTelemetryProvider.get().liveHeapBytes());
   }
 }

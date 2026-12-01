@@ -2098,5 +2098,27 @@
   
   
   
-
+  (zone (net 23) (net_name GND) (layer B.Cu) (tstamp 0) (hatch edge 0.508)
+    (connect_pads (clearance 0.3))
+    (min_thickness 0.254)
+    (fill yes (arc_segments 32) (thermal_gap 0.508) (thermal_bridge_width 0.508))
+    (polygon
+      (pts
+        (xy 38.354 39.878) (xy 110.744 40.132) (xy 110.744 96.52) (xy 38.354 96.52) (xy 38.354 40.132)
+      )
+    )
+    
+  )
+  (zone (net 23) (net_name GND) (layer F.Cu) (tstamp 0) (hatch edge 0.508)
+    (connect_pads (clearance 0.3))
+    (min_thickness 0.254)
+    (fill yes (arc_segments 32) (thermal_gap 0.508) (thermal_bridge_width 0.508))
+    (polygon
+      (pts
+        (xy 38.862 39.878) (xy 112.776 40.132) (xy 112.776 96.52) (xy 38.862 96.52) (xy 38.862 40.132)
+      )
+    )
+    
+    
+  )
 )

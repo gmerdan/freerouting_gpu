@@ -1,6 +1,7 @@
 package app.freerouting.io.kicad;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -15,9 +16,10 @@ import java.util.regex.Pattern;
  *
  * <p>The evaluation follows KiCad 10 ({@code pcbexpr_evaluator.cpp}, {@code libeval_compiler.cpp},
  * {@code pcbexpr_functions.cpp}): string comparisons ignore case and accept the {@code *} and
- * {@code ?} wildcards, {@code A.NetClass == 'X'} also matches a composite class such as {@code
- * X,Default}, a property the item does not have makes both {@code ==} and {@code !=} false, and a
- * condition holds if it holds for (A, B) or for (B, A).
+ * {@code ?} wildcards, while {@code memberOfFootprint()} and {@code hasNetclass()} match with
+ * {@code wxString::Matches}, wildcards too but case-sensitive, {@code A.NetClass == 'X'} also
+ * matches a composite class such as {@code X,Default}, a property the item does not have makes both
+ * {@code ==} and {@code !=} false, and a condition holds if it holds for (A, B) or for (B, A).
  *
  * <p>The result has three values. A part of the condition that Freerouting cannot evaluate (a
  * geometric function, an unknown property, a numeric comparison of a property...) is {@link
@@ -77,9 +79,16 @@ public final class KiCadRuleCondition {
    * @param netClass the KiCad name of the class of its net, {@code Default} without net; a
    *     composite class is named by its constituents joined with commas ({@code HV,Default})
    * @param footprint the reference of the footprint of a pad, else null
-   * @param padNumber the number of a pad, else null
+   * @param padNumber the number of a pad, else null; null for a pad too when the design does not
+   *     give it (a pad without net that the KiCad export wrote as a keepout of its footprint),
+   *     whose number and plating are then unknown
    * @param smd for a pad, true if it has copper on a single layer (KiCad {@code SMD} pad; an edge
    *     connector pad cannot be told apart in a Specctra design and is seen as one too)
+   * @param libraryId the library identifier of the footprint of a pad ({@code lib:name}, the
+   *     Specctra image name without the {@code ::N} suffix KiCad adds to variants), else null
+   * @param renamedFrom the other reference the footprint of a pad may have: the KiCad export names
+   *     the second footprint {@code P1} {@code P1_1}, so a footprint {@code P1_1} on a board that
+   *     has a {@code P1} may be either; else null
    * @param courtyards the references, in lower case, of the footprints whose principal courtyard
    *     the item intersects; null if that is not known (an item the router may still place
    *     anywhere, or a board without courtyards)
@@ -91,9 +100,11 @@ public final class KiCadRuleCondition {
       String footprint,
       String padNumber,
       boolean smd,
+      String libraryId,
+      String renamedFrom,
       Set<String> courtyards) {
 
-    /** An item whose courtyards are not known. */
+    /** An item whose footprint, if any, has no known library identifier. */
     public Item(
         ItemType type,
         String netName,
@@ -103,7 +114,56 @@ public final class KiCadRuleCondition {
         boolean smd) {
       this(type, netName, netClass, footprint, padNumber, smd, null);
     }
+
+    /** An item whose footprint, if any, has a single possible reference. */
+    public Item(
+        ItemType type,
+        String netName,
+        String netClass,
+        String footprint,
+        String padNumber,
+        boolean smd,
+        String libraryId) {
+      this(type, netName, netClass, footprint, padNumber, smd, libraryId, null);
+    }
+
+    /** An item whose courtyards are not known. */
+    public Item(
+        ItemType type,
+        String netName,
+        String netClass,
+        String footprint,
+        String padNumber,
+        boolean smd,
+        String libraryId,
+        String renamedFrom) {
+      this(type, netName, netClass, footprint, padNumber, smd, libraryId, renamedFrom, null);
+    }
+
+    /** The item with the footprint courtyards it intersects (see {@link #courtyards}). */
+    public Item withCourtyards(Set<String> courtyardReferences) {
+      return new Item(
+          type,
+          netName,
+          netClass,
+          footprint,
+          padNumber,
+          smd,
+          libraryId,
+          renamedFrom,
+          courtyardReferences);
+    }
+
+    /** The item as it would be if its footprint had its other possible reference. */
+    Item renamed() {
+      return new Item(
+          type, netName, netClass, renamedFrom, padNumber, smd, libraryId, null, courtyards);
+    }
   }
+
+  /** Whether a condition asks about the footprint of an item: its reference or library. */
+  private static final Pattern FOOTPRINT_TEST =
+      Pattern.compile("(?i)memberOfFootprint|\\.\\s*(reference|parent)\\b");
 
   private static final Set<String> PROPERTIES =
       Set.of("netclass", "netname", "type", "pad_type", "reference", "parent", "pad_number");
@@ -158,12 +218,39 @@ public final class KiCadRuleCondition {
     return List.copyOf(unsupportedParts);
   }
 
-  /** Evaluates the condition for a pair of items in both orders, as KiCad does. */
+  /** True if the condition asks about the footprint of an item (reference, parent, library). */
+  public boolean testsTheFootprint() {
+    return FOOTPRINT_TEST.matcher(expression).find();
+  }
+
+  /**
+   * Evaluates the condition for a pair of items in both orders, as KiCad does. For a footprint
+   * which may have two references ({@link Item#renamedFrom()}), the result is unknown where the two
+   * references give different results.
+   */
   public Tri evaluate(Item a, Item b) {
     if (expression.isEmpty()) {
       return Tri.TRUE;
     }
+    Tri result = evaluateOnce(a, b);
+    if (a.renamedFrom() != null) {
+      result = agree(result, evaluateOnce(a.renamed(), b));
+    }
+    if (b.renamedFrom() != null) {
+      result = agree(result, evaluateOnce(a, b.renamed()));
+      if (a.renamedFrom() != null) {
+        result = agree(result, evaluateOnce(a.renamed(), b.renamed()));
+      }
+    }
+    return result;
+  }
+
+  private Tri evaluateOnce(Item a, Item b) {
     return truth(root.eval(a, b)).or(truth(root.eval(b, a)));
+  }
+
+  private static Tri agree(Tri first, Tri second) {
+    return first == second ? first : Tri.UNKNOWN;
   }
 
   /**
@@ -173,7 +260,77 @@ public final class KiCadRuleCondition {
   public String signature(Item item) {
     StringBuilder result = new StringBuilder();
     root.signature(item, result);
+    if (item.renamedFrom() != null) {
+      result.append('\u0002');
+      root.signature(item.renamed(), result);
+    }
     return result.toString();
+  }
+
+  /**
+   * The parts of the condition that name a net class, a net or a footprint ({@code NetClass} or
+   * {@code NetName} compared with a text, {@code memberOfFootprint()}, {@code hasNetclass()}) and
+   * that no item of {@code items} satisfies. Such a name is most often misspelt or renamed: the
+   * rule then silently applies nowhere (or, under {@code !=}, everywhere).
+   */
+  public List<String> namesMatchingNothing(Collection<Item> items) {
+    List<Node> tests = new ArrayList<>();
+    collectNameTests(root, tests);
+    List<String> result = new ArrayList<>();
+    for (Node test : tests) {
+      boolean found = false;
+      for (Item item : items) {
+        if (nameTest(test, item) != Tri.FALSE) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        result.add("'" + (test instanceof Compare c ? c.text() : ((Call) test).text()) + "'");
+      }
+    }
+    return result;
+  }
+
+  private static void collectNameTests(Node node, List<Node> out) {
+    switch (node) {
+      case Or(Node left, Node right) -> {
+        collectNameTests(left, out);
+        collectNameTests(right, out);
+      }
+      case And(Node left, Node right) -> {
+        collectNameTests(left, out);
+        collectNameTests(right, out);
+      }
+      case Not(Node operand) -> collectNameTests(operand, out);
+      case Compare c when isNameComparison(c) -> out.add(c);
+      case Call c
+          when ("memberoffootprint".equals(c.name()) || "hasnetclass".equals(c.name()))
+              && !c.args().isEmpty()
+              && !c.args().getFirst().startsWith("${") ->
+          out.add(c);
+      default -> {}
+    }
+  }
+
+  private static boolean isNameComparison(Compare c) {
+    if (!"==".equals(c.op()) && !"!=".equals(c.op())) {
+      return false;
+    }
+    return (isNameProperty(c.left()) && c.right() instanceof Literal(Str _))
+        || (isNameProperty(c.right()) && c.left() instanceof Literal(Str _));
+  }
+
+  private static boolean isNameProperty(Node node) {
+    return node instanceof Member m && ("netclass".equals(m.name()) || "netname".equals(m.name()));
+  }
+
+  /** Whether the item has the name a name test asks for (an equality, whatever the operator). */
+  private static Tri nameTest(Node test, Item item) {
+    if (test instanceof Compare c) {
+      return compare("==", c.left().eval(item, item), c.right().eval(item, item));
+    }
+    return truth(test.eval(item, item));
   }
 
   // ------------------------------------------------------------------------------------------
@@ -201,6 +358,20 @@ public final class KiCadRuleCondition {
     };
   }
 
+  /**
+   * Whether the item is a pad whose number and plating are unknown: a pad without net that the
+   * KiCad export wrote as a keepout of its footprint, not as a pin.
+   */
+  private static boolean unknownPad(Item item) {
+    return item.type() == ItemType.PAD && item.padNumber() == null;
+  }
+
+  /** Whether the value of a property is unknown for the item. */
+  private static boolean unknownProperty(Prop prop) {
+    return ("pad_number".equals(prop.name()) || "pad_type".equals(prop.name()))
+        && unknownPad(prop.item());
+  }
+
   /** The value of a property for an item; null if the item does not have the property. */
   private static String propertyText(String name, Item item) {
     boolean pad = item.type() == ItemType.PAD;
@@ -220,15 +391,30 @@ public final class KiCadRuleCondition {
   /** The compiled wildcard patterns, which come from rules files and are few. */
   private static final Map<String, Pattern> WILDCARDS = new ConcurrentHashMap<>();
 
+  private static final Map<String, Pattern> CASE_SENSITIVE_WILDCARDS = new ConcurrentHashMap<>();
+
   private static boolean matches(String pattern, String text) {
+    return matches(pattern, text, false);
+  }
+
+  private static boolean matches(String pattern, String text, boolean caseSensitive) {
     if (pattern.indexOf('*') < 0 && pattern.indexOf('?') < 0) {
-      return pattern.equalsIgnoreCase(text);
+      return caseSensitive ? pattern.equals(text) : pattern.equalsIgnoreCase(text);
     }
-    return WILDCARDS.computeIfAbsent(pattern, KiCadRuleCondition::wildcard).matcher(text).matches();
+    Map<String, Pattern> cache = caseSensitive ? CASE_SENSITIVE_WILDCARDS : WILDCARDS;
+    return cache
+        .computeIfAbsent(pattern, glob -> wildcard(glob, caseSensitive))
+        .matcher(text)
+        .matches();
   }
 
   /** A KiCad wildcard ({@code *} and {@code ?}) as a case-insensitive regular expression. */
   static Pattern wildcard(String glob) {
+    return wildcard(glob, false);
+  }
+
+  /** A KiCad wildcard ({@code *} and {@code ?}) as a regular expression. */
+  static Pattern wildcard(String glob, boolean caseSensitive) {
     StringBuilder regex = new StringBuilder();
     for (char c : glob.toCharArray()) {
       switch (c) {
@@ -237,7 +423,8 @@ public final class KiCadRuleCondition {
         default -> regex.append(Pattern.quote(String.valueOf(c)));
       }
     }
-    return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    int flags = Pattern.DOTALL | (caseSensitive ? 0 : Pattern.CASE_INSENSITIVE);
+    return Pattern.compile(regex.toString(), flags);
   }
 
   private static List<String> constituents(String netClass) {
@@ -269,6 +456,11 @@ public final class KiCadRuleCondition {
       return compare(op, right, left);
     }
     boolean equality = "==".equals(op) || "!=".equals(op);
+    if (equality
+        && ((left instanceof Prop p && unknownProperty(p))
+            || (right instanceof Prop q && unknownProperty(q)))) {
+      return Tri.UNKNOWN;
+    }
     if (left instanceof Prop p && right instanceof Str s && equality) {
       Boolean equal = propertyEquals(p, s.value());
       if (equal == null) {
@@ -415,6 +607,9 @@ public final class KiCadRuleCondition {
     }
 
     String text(Item item) {
+      if (unknownProperty(new Prop(name, item))) {
+        return "\u0003";
+      }
       String value = PROPERTIES.contains(name) ? propertyText(name, item) : null;
       return value == null ? "\u0000" : value.toLowerCase(Locale.ROOT);
     }
@@ -440,16 +635,27 @@ public final class KiCadRuleCondition {
               if (arg.startsWith("${")) {
                 yield Tri.UNKNOWN; // component class selector
               }
-              yield Tri.of(pad && item.footprint() != null && matches(arg, item.footprint()));
+              // KiCad tests the library identifier (case-sensitively) when the selector has a ':',
+              // and the reference otherwise, both with wxString::Matches (testFootprintSelector in
+              // pcbexpr_functions.cpp)
+              if (arg.indexOf(':') >= 0) {
+                yield Tri.of(
+                    pad && item.libraryId() != null && matches(arg, item.libraryId(), true));
+              }
+              yield Tri.of(pad && item.footprint() != null && matches(arg, item.footprint(), true));
             }
             case "hasnetclass" -> {
-              boolean found = item.netClass().equalsIgnoreCase(arg);
+              // NETCLASS::ContainsNetclassWithName: wxString::Matches on each constituent
+              boolean found = false;
               for (String constituent : constituents(item.netClass())) {
-                found |= constituent.equalsIgnoreCase(arg);
+                found |= matches(arg, constituent, true);
               }
               yield Tri.of(found);
             }
-            case "isplated" -> Tri.of(item.type() == ItemType.VIA || (pad && !item.smd()));
+            case "isplated" ->
+                unknownPad(item)
+                    ? Tri.UNKNOWN
+                    : Tri.of(item.type() == ItemType.VIA || (pad && !item.smd()));
             case "intersectscourtyard", "insidecourtyard" -> {
               if (arg.startsWith("${") || item.courtyards() == null) {
                 yield Tri.UNKNOWN; // component class selector, or a place not known yet

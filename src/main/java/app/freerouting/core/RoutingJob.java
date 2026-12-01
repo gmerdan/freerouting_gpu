@@ -7,8 +7,11 @@ import app.freerouting.core.events.RoutingJobUpdatedEvent;
 import app.freerouting.core.events.RoutingJobUpdatedEventListener;
 import app.freerouting.core.results.RoutingResultManifest;
 import app.freerouting.io.FileFormat;
+import app.freerouting.io.kicad.KiCadBoardDrawings;
 import app.freerouting.io.kicad.KiCadBoardInfo;
+import app.freerouting.io.kicad.KiCadBoardZones;
 import app.freerouting.io.kicad.KiCadDesignRules;
+import app.freerouting.io.kicad.KiCadProject;
 import app.freerouting.logger.FRLogger;
 import app.freerouting.logger.LogEntry;
 import app.freerouting.settings.DesignRulesCheckerSettings;
@@ -116,6 +119,24 @@ public class RoutingJob implements Serializable, Comparable<RoutingJob> {
    * loaded. Null if there are none.
    */
   public transient KiCadDesignRules kicadDesignRules;
+
+  /**
+   * The board settings of the KiCad project (.kicad_pro) given with the design, whose minimum track
+   * width becomes the default neck width of the router. Null if there is none.
+   */
+  public transient KiCadProject kicadProject;
+
+  /**
+   * The zones of the KiCad board (.kicad_pcb) given with the design, whose clearance and minimum
+   * width are applied to the planes once the board is loaded. Null if there is none.
+   */
+  public transient KiCadBoardZones kicadBoardZones;
+
+  /**
+   * The copper drawings without net of the same KiCad board, which the Specctra export leaves out:
+   * they are inserted as obstacles once the board is loaded. Null if there is none.
+   */
+  public transient KiCadBoardDrawings kicadBoardDrawings;
 
   /**
    * What the KiCad board adds to the design (.kicad_board.json: the footprint courtyards). Null if
@@ -393,6 +414,92 @@ public class RoutingJob implements Serializable, Comparable<RoutingJob> {
       String reason = e instanceof NoSuchFileException ? "file not found" : e.getMessage();
       String message = "Couldn't read the KiCad design rules file '" + path + "': " + reason;
       FRLogger.error(message, null);
+      return false;
+    }
+  }
+
+  /**
+   * Reads the KiCad project file of this job when explicitly provided.
+   *
+   * @param explicitFile the .kicad_pro given with the design, or null
+   * @return false if {@code explicitFile} cannot be read
+   */
+  public boolean loadKiCadProject(String explicitFile) {
+    if (explicitFile == null) {
+      return true;
+    }
+    Path path = Path.of(explicitFile);
+    try {
+      this.kicadProject = KiCadProject.read(path);
+      Double minWidth = this.kicadProject.minTrackWidthUm();
+      Double minConnection = this.kicadProject.minConnectionWidthUm();
+      FRLogger.info(
+          "Using the KiCad project '"
+              + path
+              + "': "
+              + (minWidth == null && minConnection == null
+                  ? "it sets no minimum track or connection width."
+                  : "minimum track width "
+                      + (minWidth == null ? "not set" : minWidth + " um")
+                      + ", minimum connection width "
+                      + (minConnection == null ? "not set" : minConnection + " um")
+                      + ": default neck width is "
+                      + this.kicadProject.narrowestTraceWidthUm()
+                      + " um (unless overridden)."));
+      return true;
+    } catch (IOException | IllegalArgumentException e) {
+      String reason = e instanceof NoSuchFileException ? "file not found" : e.getMessage();
+      FRLogger.error("Couldn't read the KiCad project file '" + path + "': " + reason, null);
+      return false;
+    }
+  }
+
+  /**
+   * Reads the zones of the KiCad board file of this job when explicitly provided. Without a KiCad
+   * project, the job checks the defaults of KiCad and the minimum track width of the board, if it
+   * sets one, as KiCad does.
+   *
+   * @param explicitFile the .kicad_pcb given with the design, or null
+   * @return false if {@code explicitFile} cannot be read
+   */
+  public boolean loadKiCadBoardZones(String explicitFile) {
+    if (explicitFile == null) {
+      return true;
+    }
+    Path path = Path.of(explicitFile);
+    try {
+      this.kicadBoardZones = KiCadBoardZones.read(path);
+      this.kicadBoardDrawings = KiCadBoardDrawings.read(path);
+      FRLogger.info(
+          "Using the "
+              + this.kicadBoardZones.zones().size()
+              + " copper zones of the KiCad board '"
+              + path
+              + "'.");
+      // Without a project file, KiCad checks the board against its default clearances and, on a
+      // board of KiCad 5 or earlier, the minimum track width kept in the setup of the board.
+      Double minWidth = this.kicadBoardZones.minTrackWidthUm();
+      if (this.kicadProject == null) {
+        this.kicadProject = KiCadProject.fromBoardSetup(path.getFileName().toString(), minWidth);
+        FRLogger.info(
+            "No KiCad project given: using the defaults of KiCad for the board '"
+                + path
+                + "' (copper to edge clearance "
+                + this.kicadProject.copperEdgeClearanceUm()
+                + " um, hole clearance "
+                + this.kicadProject.holeClearanceUm()
+                + " um)"
+                + (minWidth == null
+                    ? "."
+                    : " and its minimum track width, "
+                        + minWidth
+                        + " um, as the default neck width")
+                + " (unless overridden).");
+      }
+      return true;
+    } catch (IOException | IllegalArgumentException e) {
+      String reason = e instanceof NoSuchFileException ? "file not found" : e.getMessage();
+      FRLogger.error("Couldn't read the KiCad board file '" + path + "': " + reason, null);
       return false;
     }
   }

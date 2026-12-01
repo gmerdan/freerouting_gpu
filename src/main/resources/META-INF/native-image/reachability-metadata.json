@@ -137,6 +137,14 @@
       "serializable": true
     },
     {
+      "type": "app.freerouting.board.model.items.PadPlaneConnection",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.board.model.items.PadPlaneConnection$Mode",
+      "serializable": true
+    },
+    {
       "type": "app.freerouting.board.model.items.Pin",
       "serializable": true
     },
@@ -274,6 +282,14 @@
     },
     {
       "type": "app.freerouting.core.library.Packages",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.core.library.PadOval",
+      "serializable": true
+    },
+    {
+      "type": "app.freerouting.core.library.PadOval[]",
       "serializable": true
     },
     {
@@ -935,6 +951,15 @@
     },
     {
       "type": "app.freerouting.logger.Log4j2ConfigurationFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "app.freerouting.management.JvmRuntimeTelemetryProvider",
       "methods": [
         {
           "name": "<init>",
@@ -1610,6 +1635,20 @@
       "serializable": true
     },
     {
+      "type": "app.freerouting.settings.OptimizerPatience",
+      "fields": [
+        {
+          "name": "BALANCED"
+        },
+        {
+          "name": "PATIENT"
+        },
+        {
+          "name": "EXHAUSTIVE"
+        }
+      ]
+    },
+    {
       "type": "app.freerouting.settings.OptimizerScoringVersion",
       "fields": [
         {
@@ -1666,10 +1705,19 @@
           "name": "optimizationImprovementThreshold"
         },
         {
+          "name": "patience"
+        },
+        {
+          "name": "stepSlideEnabled"
+        },
+        {
           "name": "timeoutString"
         },
         {
           "name": "traceRipupCostFactor"
+        },
+        {
+          "name": "viaNudgeEnabled"
         }
       ],
       "methods": [

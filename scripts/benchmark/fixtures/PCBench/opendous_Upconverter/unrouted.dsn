@@ -3,7 +3,7 @@
     (string_quote ")
     (space_in_quoted_tokens on)
     (host_cad "KiCad's Pcbnew")
-    (host_version "10.0.2")
+    (host_version "10.0.8-10.0.8~ubuntu24.04.1")
   )
   (resolution um 10)
   (unit um)
@@ -24,6 +24,12 @@
       (path pcb 0  121920 -76200  25400 -76200  25400 -25400  121920 -25400
             121920 -76200)
     )
+    (plane GND (polygon Front 0  121285 -75565  26035 -75565  26035 -26035  99060 -26035
+            99060 -44450  121285 -44450  121285 -75565))
+    (plane GND (polygon Back 0  26035 -26035  26035 -75565  121285 -75565  121285 -26035
+            26035 -26035))
+    (plane GND (polygon Front 0  99695 -26035  99695 -43815  121285 -43815  121285 -26035
+            99695 -26035))
     (via "Via[0-1]_914.4:508_um")
     (rule
       (width 508)

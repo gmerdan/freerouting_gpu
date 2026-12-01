@@ -6481,5 +6481,27 @@
   
   
   
-
+  (zone (net 1) (net_name GNDA) (layer B.Cu) (tstamp 0) (hatch edge 0.508)
+    (connect_pads (clearance 0.3))
+    (min_thickness 0.3)
+    (fill yes (arc_segments 16) (thermal_gap 0.508) (thermal_bridge_width 0.508))
+    (polygon
+      (pts
+        (xy 99 51) (xy 197 51) (xy 197 149) (xy 99 149)
+      )
+    )
+    
+    
+  )
+  (zone (net 1) (net_name GNDA) (layer F.Cu) (tstamp 56803EF7) (hatch edge 0.508)
+    (connect_pads (clearance 0.3))
+    (min_thickness 0.15)
+    (fill yes (arc_segments 16) (thermal_gap 0.508) (thermal_bridge_width 0.508))
+    (polygon
+      (pts
+        (xy 99 51) (xy 197 51) (xy 197 149) (xy 99 149)
+      )
+    )
+    
+  )
 )

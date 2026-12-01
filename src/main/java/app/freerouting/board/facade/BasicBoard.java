@@ -114,6 +114,17 @@ public class BasicBoard implements Serializable {
 
   private transient int revision;
   private transient volatile BoardChangeJournal changeJournal;
+
+  /**
+   * The changes of the search trees since the last revision ({@link #noteChange}), merged into the
+   * entry of the next one: a trace changed in place counts at the next revision, as before.
+   */
+  private transient IntBox pendingBox;
+
+  private transient int pendingFirstLayer = Integer.MAX_VALUE;
+  private transient int pendingLastLayer = Integer.MIN_VALUE;
+  private transient boolean pendingUnknown;
+
   private transient long netAssignmentChangeCount;
   private transient BoardItemRepository itemRepository;
   private transient BoardConnectivityQueries connectivityQueries;
@@ -202,21 +213,28 @@ public class BasicBoard implements Serializable {
     return revision;
   }
 
-  /** Increment revision, for a change at an unknown place. */
+  /**
+   * Increment revision. The change is the one of the search trees since the last revision ({@link
+   * #noteChange}); without any, its place on the board is not known.
+   */
   public void incrementRevision() {
     revision++;
-    changeJournal().recordEverywhere(revision);
+    BoardChangeJournal journal = changeJournal();
+    if (pendingUnknown || pendingBox == null) {
+      journal.recordEverywhere(revision);
+    } else {
+      journal.record(revision, pendingFirstLayer, pendingLastLayer, pendingBox);
+    }
+    pendingBox = null;
+    pendingFirstLayer = Integer.MAX_VALUE;
+    pendingLastLayer = Integer.MIN_VALUE;
+    pendingUnknown = false;
   }
 
-  /** Increment revision, for the insertion or removal of {@code item}. */
+  /** Increment revision, for the insertion, removal or restoration of this item. */
   public void incrementRevision(Item item) {
-    revision++;
-    IntBox box = item.boundingBox();
-    if (box == null) {
-      changeJournal().recordEverywhere(revision);
-    } else {
-      changeJournal().record(revision, item.firstLayer(), item.lastLayer(), box);
-    }
+    noteChange(item);
+    incrementRevision();
   }
 
   /**
@@ -236,6 +254,41 @@ public class BasicBoard implements Serializable {
   public void noteChangedInPlace(Item item) {
     incrementRevision(item);
     routingLedger().noteInserted(item);
+  }
+
+  /**
+   * Notes that the item changes on the board (its entries in the search trees, its geometry, its
+   * clearance class): the change counts at the next revision, inside the box of the item as it is
+   * now. Called before and after a change in place.
+   */
+  public void noteChange(Item item) {
+    IntBox box = item.boundingBox();
+    if (box == null) {
+      pendingUnknown = true;
+      return;
+    }
+    noteChange(box, item.firstLayer(), item.lastLayer());
+  }
+
+  /** Notes a change on these layers inside the box, counted at the next revision. */
+  public void noteChange(IntBox box, int firstLayer, int lastLayer) {
+    pendingBox = pendingBox == null ? box : pendingBox.union(box);
+    pendingFirstLayer = Math.min(pendingFirstLayer, firstLayer);
+    pendingLastLayer = Math.max(pendingLastLayer, lastLayer);
+  }
+
+  /** Notes a change whose place is not known: every cache is renewed at the next revision. */
+  public void noteUnknownChange() {
+    pendingUnknown = true;
+  }
+
+  /**
+   * Whether the board may have changed on the layer inside the box since the revision: true if a
+   * change after it touches the box on that layer, or is not known, or is too old to be told (see
+   * {@link BoardChangeJournal#changedSince}).
+   */
+  public boolean changedSince(int sinceRevision, int layer, IntBox box) {
+    return changeJournal().changedSince(sinceRevision, layer, box);
   }
 
   /** Where the board changed, by revision (see {@link BoardChangeJournal}). */
@@ -812,11 +865,12 @@ public class BasicBoard implements Serializable {
     return getItemRepository().getOutline();
   }
 
-  /** Drops the outline's cached edge-pin net set after a pin or outline mutation. */
+  /** Drops the outline's cached edge-pin net set and refreshes outline slices after a mutation. */
   public void invalidateEdgePinNetCache() {
     BoardOutline outline = getOutline();
     if (outline != null) {
       outline.invalidateEdgePinNets();
+      outline.updateSlicesToTraceWidths();
     }
   }
 
@@ -824,10 +878,7 @@ public class BasicBoard implements Serializable {
   public void removeItem(Item item) {
     getItemRepository().removeItem(item);
     if (item instanceof Pin || item instanceof BoardOutline) {
-      BoardOutline outline = getOutline();
-      if (outline != null) {
-        outline.invalidateEdgePinNets();
-      }
+      invalidateEdgePinNetCache();
     }
   }
 
@@ -1309,9 +1360,13 @@ public class BasicBoard implements Serializable {
         }
       }
       boolean isObstacle = true;
-      for (int i = 0; i < netNumbers.length; i++) {
-        if (!currentItem.isTraceObstacle(netNumbers[i])) {
-          isObstacle = false;
+      if (currentItem instanceof BoardOutline outline) {
+        isObstacle = !outline.exemptsTrace(currentTreeEntry.shapeIndexInObject, netNumbers);
+      } else {
+        for (int i = 0; i < netNumbers.length; i++) {
+          if (!currentItem.isTraceObstacle(netNumbers[i], currentTreeEntry.shapeIndexInObject)) {
+            isObstacle = false;
+          }
         }
       }
       if (isObstacle && (currentItem instanceof PolylineTrace) && contactPins != null) {
@@ -1513,7 +1568,15 @@ public class BasicBoard implements Serializable {
   /** Inserts an item into the board database. */
   public void insertItem(Item item) {
     getItemRepository().insertItem(item);
-    if (item instanceof Pin || item instanceof BoardOutline) {
+    if (item instanceof Pin pin) {
+      BoardOutline outline = getOutline();
+      if (outline != null) {
+        outline.invalidateEdgePinNets();
+        if (outline.needsEdgeWindow(pin)) {
+          outline.updateSlicesToTraceWidths();
+        }
+      }
+    } else if (item instanceof BoardOutline) {
       BoardOutline outline = getOutline();
       if (outline != null) {
         outline.invalidateEdgePinNets();

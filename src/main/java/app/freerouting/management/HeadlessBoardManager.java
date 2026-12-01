@@ -8,8 +8,10 @@ import app.freerouting.autoroute.plane.ThermalSpokeReservations;
 import app.freerouting.autoroute.raster.RasterRescueRouter;
 import app.freerouting.board.facade.RoutingBoard;
 import app.freerouting.board.model.items.ComponentOutline;
+import app.freerouting.board.model.items.ConductionArea;
 import app.freerouting.board.model.items.Item;
 import app.freerouting.board.model.items.ObstacleArea;
+import app.freerouting.board.model.items.PadPlaneConnection;
 import app.freerouting.board.model.items.Pin;
 import app.freerouting.board.model.items.Trace;
 import app.freerouting.board.model.items.Via;
@@ -24,6 +26,7 @@ import app.freerouting.core.RoutingJob;
 import app.freerouting.core.scoring.BoardStatistics;
 import app.freerouting.datastructures.IdGenerator;
 import app.freerouting.drc.ClearanceViolation;
+import app.freerouting.geometry.planar.FloatPoint;
 import app.freerouting.geometry.planar.IntBox;
 import app.freerouting.geometry.planar.IntPoint;
 import app.freerouting.geometry.planar.Point;
@@ -32,12 +35,15 @@ import app.freerouting.gui.workspace.WorkspaceSettings;
 import app.freerouting.gui.workspace.session.InteractiveActionThread;
 import app.freerouting.io.BoardReadResult;
 import app.freerouting.io.FileFormat;
+import app.freerouting.io.kicad.KiCadBoardDrawings;
 import app.freerouting.io.kicad.KiCadBoardInfo;
+import app.freerouting.io.kicad.KiCadBoardZones;
 import app.freerouting.io.kicad.KiCadDesignRules;
 import app.freerouting.io.kicad.KiCadDesignRulesTranslator;
 import app.freerouting.io.kicad.KiCadJsonReader;
 import app.freerouting.io.kicad.KiCadNetTies;
 import app.freerouting.io.kicad.KiCadPourSettings;
+import app.freerouting.io.kicad.KiCadProject;
 import app.freerouting.io.specctra.DsnReadOptions;
 import app.freerouting.io.specctra.DsnReader;
 import app.freerouting.io.specctra.DsnWriter;
@@ -60,7 +66,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Manages routing board operations in headless (non-GUI) mode for automated processing.
@@ -114,12 +124,22 @@ public class HeadlessBoardManager implements BoardManager {
   private static final String BOARD_EDGE_CLEARANCE_CLASS_NAME = "board_edge";
   private static final String HOLE_EDGE_CLEARANCE_CLASS_NAME = "hole_edge";
 
+  /** Suffix of the hole class made for a hole keepout that already has a class of its own. */
+  private static final String HOLE_CLASS_SUFFIX = "+" + HOLE_EDGE_CLEARANCE_CLASS_NAME;
+
   /**
    * True once {@link #applyCopperToEdgeClearanceOverride()} has assigned the {@code board_edge}
    * class to the outline of the current board. The override runs again after the pins are inserted,
    * so the default value can be capped by the real pin-to-outline gaps.
    */
   private boolean edgeClearanceAppliedByOverride;
+
+  /**
+   * Maps each derived hole clearance class index created by {@link
+   * #assignHoleKeepoutClearanceClass(int)} on the current board to the source clearance class index
+   * it was derived from. Cleared whenever a new board is created.
+   */
+  private final Map<Integer, Integer> derivedHoleClearanceSources = new LinkedHashMap<>();
 
   /**
    * Listener for autorouter thread events during automated routing operations.
@@ -377,6 +397,7 @@ public class HeadlessBoardManager implements BoardManager {
             rules,
             boardCommunication);
     this.edgeClearanceAppliedByOverride = false;
+    this.derivedHoleClearanceSources.clear();
     applyCopperToEdgeClearanceOverride();
     applyHoleClearanceOverride();
     applyHoleToHole();
@@ -569,6 +590,223 @@ public class HeadlessBoardManager implements BoardManager {
     this.routingJob.logInfo(KiCadDesignRulesTranslator.summary(result, designRules.sourceName()));
   }
 
+  /**
+   * Makes the minimum track width of the KiCad project of the job the narrowest trace the board
+   * allows. The neck width taken from the project is only a router setting, which the fallback
+   * strategies relax (no-neck, continue-no-neck, continue-fine-neck, neck-100um); every automatic
+   * narrowing also stops at the narrowest allowed trace, so none of them goes below the width the
+   * KiCad DRC checks.
+   */
+  private void applyKiCadProjectMinTrackWidth() {
+    KiCadProject project = this.routingJob.kicadProject;
+    if (project == null || project.minTrackWidthUm() == null || this.board == null) {
+      return;
+    }
+    double minWidth = this.board.communication.physicalToBoard(project.minTrackWidthUm(), Unit.UM);
+    int minHalfWidth = (int) Math.ceil(minWidth / 2);
+    if (minHalfWidth > this.board.rules.getMinAllowedTraceHalfWidth()) {
+      this.board.rules.setMinAllowedTraceHalfWidth(minHalfWidth);
+      this.routingJob.logInfo(
+          "KiCad project: no automatic narrowing below the minimum track width of "
+              + project.minTrackWidthUm()
+              + " um.");
+    }
+  }
+
+  /**
+   * Gives each plane the clearance and the minimum width of its zone in the KiCad board of the job.
+   * A plane is matched to the zone of its net and layer; if the net has several zones on the layer,
+   * to the one whose outline has the nearest bounding box.
+   */
+  private void applyKiCadZoneFillRules() {
+    KiCadBoardZones boardZones = this.routingJob.kicadBoardZones;
+    if (boardZones == null || this.board == null) {
+      return;
+    }
+    Communication communication = this.board.communication;
+    int matched = 0;
+    // board order, so that the log is the same on every run
+    List<ConductionArea> areas = new ArrayList<>(this.board.getConductionAreas());
+    areas.sort(Comparator.comparingInt(Item::getId));
+    for (ConductionArea area : areas) {
+      if (area.netCount() != 1 || this.board.rules.nets.get(area.getNetNumber(0)) == null) {
+        continue;
+      }
+      String netName = this.board.rules.nets.get(area.getNetNumber(0)).name;
+      String layerName = this.board.layerStructure.layers[area.getLayer()].name;
+      // the bounding box of the plane in micrometres, as KiCad writes it into the DSN
+      double[] box = communication.coordinateTransform.boardToDsn(area.boundingBox());
+      for (int i = 0; i < box.length; i++) {
+        box[i] = Unit.scale(box[i], communication.unit, Unit.UM);
+      }
+      KiCadBoardZones.Zone best = null;
+      double bestDistance = Double.MAX_VALUE;
+      for (KiCadBoardZones.Zone zone : boardZones.zones()) {
+        if (!zone.netName().equals(netName) || !zone.isOnLayer(layerName)) {
+          continue;
+        }
+        // the y axis of KiCad points down, the one of the DSN up
+        double distance =
+            Math.abs(zone.minXUm() - box[0])
+                + Math.abs(-zone.maxYUm() - box[1])
+                + Math.abs(zone.maxXUm() - box[2])
+                + Math.abs(-zone.minYUm() - box[3]);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = zone;
+        }
+      }
+      if (best == null) {
+        continue;
+      }
+      matched++;
+      int clearance = (int) Math.ceil(communication.physicalToBoard(best.clearanceUm(), Unit.UM));
+      int minWidth = (int) Math.ceil(communication.physicalToBoard(best.minThicknessUm(), Unit.UM));
+      if (clearance != area.getFillClearance() || minWidth != area.getFillMinWidth()) {
+        area.setFillRules(clearance, minWidth);
+      }
+      PadPlaneConnection.Mode padConnection =
+          PadPlaneConnection.Mode.valueOf(best.padConnection().name());
+      int thermalGap =
+          (int) Math.round(communication.physicalToBoard(best.thermalGapUm(), Unit.UM));
+      int spokeWidth =
+          (int) Math.round(communication.physicalToBoard(best.thermalBridgeWidthUm(), Unit.UM));
+      if (padConnection != area.getPadConnection()
+          || thermalGap != area.getThermalGap()
+          || spokeWidth != area.getThermalSpokeWidth()) {
+        area.setPadConnectionRules(padConnection, thermalGap, spokeWidth);
+      }
+      double edgeClearanceUm =
+          this.routingJob.kicadProject != null
+              ? this.routingJob.kicadProject.copperEdgeClearanceUm()
+              : boardZones.edgeClearanceUm();
+      int edgeClearance = (int) Math.round(communication.physicalToBoard(edgeClearanceUm, Unit.UM));
+      if (edgeClearance != area.getFillEdgeClearance()) {
+        area.setFillEdgeClearance(edgeClearance);
+      }
+      boolean fillets = best.cornerSmoothing() == KiCadBoardZones.CornerSmoothing.FILLET;
+      int corner =
+          best.cornerSmoothing() == KiCadBoardZones.CornerSmoothing.NONE
+              ? 0
+              : (int) Math.round(communication.physicalToBoard(best.cornerRadiusUm(), Unit.UM));
+      if (fillets != area.hasCornerFillets() || corner != area.getCornerSmoothing()) {
+        area.setFillCornerSmoothing(fillets, corner);
+      }
+    }
+    int matchedPads = applyKiCadPadConnections(boardZones);
+    this.routingJob.logInfo(
+        "KiCad board '"
+            + boardZones.sourceName()
+            + "': zone clearance and minimum width applied to "
+            + matched
+            + " of "
+            + areas.size()
+            + " planes, pad connection to "
+            + matchedPads
+            + " pads.");
+  }
+
+  /**
+   * Inserts the copper drawings and texts without net of the KiCad board as obstacles: the Specctra
+   * export of KiCad leaves them out of the design.
+   */
+  private void applyKiCadNetlessCopper() {
+    KiCadBoardDrawings drawings = this.routingJob.kicadBoardDrawings;
+    if (drawings == null || this.board == null || drawings.netlessCopper().isEmpty()) {
+      return;
+    }
+    KiCadNetlessCopper.Result result = KiCadNetlessCopper.insert(this.board, drawings);
+    this.routingJob.logInfo(
+        "KiCad board '"
+            + drawings.sourceName()
+            + "': "
+            + result.drawings()
+            + " copper drawings and text characters without net inserted as "
+            + result.areas()
+            + " obstacles ("
+            + result.connected()
+            + " of them touching a pin, a trace or a via, an obstacle for the other nets only"
+            + (result.skipped() > 0
+                ? "; " + result.skipped() + " on a layer absent from the design"
+                : "")
+            + ").");
+  }
+
+  /**
+   * Gives each pin the zone connection of its pad in the KiCad board: the pad at the position of
+   * the pin, on a layer of the pin. Returns the number of pins that found their pad.
+   */
+  private int applyKiCadPadConnections(KiCadBoardZones boardZones) {
+    Communication communication = this.board.communication;
+    // the pads by cells of 10 um, to find the pad of a pin without comparing each with each
+    double cell = 10.0;
+    Map<Long, List<KiCadBoardZones.Pad>> padsByCell = new HashMap<>();
+    for (KiCadBoardZones.Pad pad : boardZones.pads()) {
+      long key = cellKey(Math.round(pad.xUm() / cell), Math.round(-pad.yUm() / cell));
+      padsByCell.computeIfAbsent(key, k -> new ArrayList<>()).add(pad);
+    }
+    int matched = 0;
+    List<Pin> pins = new ArrayList<>(this.board.getPins());
+    pins.sort(Comparator.comparingInt(Item::getId));
+    for (Pin pin : pins) {
+      // the centre of the pin in micrometres, the y axis pointing up as in the DSN
+      double[] centre = communication.coordinateTransform.boardToDsn(pin.getCenter().toFloat());
+      double x = Unit.scale(centre[0], communication.unit, Unit.UM);
+      double y = Unit.scale(centre[1], communication.unit, Unit.UM);
+      String firstLayer = this.board.layerStructure.layers[pin.firstLayer()].name;
+      String lastLayer = this.board.layerStructure.layers[pin.lastLayer()].name;
+      KiCadBoardZones.Pad best = null;
+      double bestDistance = 5.0;
+      long cellX = Math.round(x / cell);
+      long cellY = Math.round(y / cell);
+      for (long dx = -1; dx <= 1; dx++) {
+        for (long dy = -1; dy <= 1; dy++) {
+          List<KiCadBoardZones.Pad> candidates = padsByCell.get(cellKey(cellX + dx, cellY + dy));
+          if (candidates == null) {
+            continue;
+          }
+          for (KiCadBoardZones.Pad pad : candidates) {
+            double distance = Math.hypot(pad.xUm() - x, -pad.yUm() - y);
+            if (distance < bestDistance
+                && (pad.isOnLayer(firstLayer) || pad.isOnLayer(lastLayer))) {
+              bestDistance = distance;
+              best = pad;
+            }
+          }
+        }
+      }
+      if (best == null) {
+        continue;
+      }
+      matched++;
+      FloatPoint shapeCentre =
+          communication.coordinateTransform.dsnToBoard(
+              new double[] {
+                Unit.scale(best.shapeXUm(), Unit.UM, communication.unit),
+                Unit.scale(-best.shapeYUm(), Unit.UM, communication.unit)
+              });
+      pin.setPlaneConnection(
+          new PadPlaneConnection(
+              PadPlaneConnection.Mode.valueOf(best.connection().name()),
+              best.throughHole(),
+              shapeCentre.x,
+              shapeCentre.y,
+              communication.physicalToBoard(best.sizeXUm() / 2.0, Unit.UM),
+              communication.physicalToBoard(best.sizeYUm() / 2.0, Unit.UM),
+              best.angleDeg(),
+              best.spokeAngleDeg(),
+              best.circular(),
+              (int) Math.round(communication.physicalToBoard(best.thermalGapUm(), Unit.UM)),
+              (int)
+                  Math.round(communication.physicalToBoard(best.thermalBridgeWidthUm(), Unit.UM))));
+    }
+    return matched;
+  }
+
+  private static long cellKey(long x, long y) {
+    return x * 4_000_037L + y;
+  }
+
   private void applyHoleClearanceOverride() {
     if (this.board == null
         || this.routingJob == null
@@ -660,27 +898,87 @@ public class HeadlessBoardManager implements BoardManager {
             .getDefaultNetClass()
             .defaultItemClearanceClasses
             .get(DefaultItemClearanceClasses.ItemClass.AREA);
-    for (int layer = 0; layer < matrix.getLayerCount(); layer++) {
-      for (int classNo = 1; classNo < matrix.getClassCount(); classNo++) {
-        // Never reduce an existing requirement: hole clearance is a floor on top of the
-        // normal copper clearance the keepout would otherwise get.
-        int value =
-            Math.max(
-                holeClearanceBoardUnits,
-                matrix.getValue(defaultAreaClassNo, classNo, layer, false));
-        matrix.setValue(holeEdgeClassNo, classNo, layer, value);
-        matrix.setValue(classNo, holeEdgeClassNo, layer, value);
+    // A keepout that has a class of its own keeps it, with the hole clearance as a floor: the
+    // translation of a .kicad_dru gives the pads without net that KiCad exports as keepouts the
+    // clearances of their rules, and this runs again after it. Each hole class is built from a
+    // source class: hole_edge from the generic AREA class, a "<class>+hole_edge" from <class>.
+    Map<Integer, Integer> sourceOfHoleClass = new LinkedHashMap<>();
+    sourceOfHoleClass.put(holeEdgeClassNo, defaultAreaClassNo);
+    Map<app.freerouting.board.model.items.ObstacleArea, Integer> targetOfKeepout =
+        new LinkedHashMap<>();
+    for (app.freerouting.board.model.items.ObstacleArea keepout : holeKeepouts) {
+      int current = keepout.clearanceClassIndex();
+      int target;
+      if (current == holeEdgeClassNo || current <= 0 || current == defaultAreaClassNo) {
+        target = holeEdgeClassNo;
+      } else if (derivedHoleClearanceSources.containsKey(current)) {
+        target = current;
+        sourceOfHoleClass.putIfAbsent(current, derivedHoleClearanceSources.get(current));
+      } else {
+        Integer existingDerived = findDerivedHoleClassForSource(current);
+        if (existingDerived != null) {
+          target = existingDerived;
+          sourceOfHoleClass.putIfAbsent(target, current);
+        } else {
+          String currentName = matrix.getName(current);
+          if (currentName == null) {
+            target = holeEdgeClassNo;
+          } else {
+            String baseName = currentName + HOLE_CLASS_SUFFIX;
+            String name = baseName;
+            int disambiguator = 2;
+            while (matrix.getNo(name) >= 0) {
+              name = baseName + "_" + disambiguator++;
+            }
+            matrix.appendClass(name);
+            target = matrix.getNo(name);
+            if (target < 0) {
+              FRLogger.warn(
+                  "Unable to create the " + name + " clearance class: keepout left as is.");
+              continue;
+            }
+            derivedHoleClearanceSources.put(target, current);
+            sourceOfHoleClass.putIfAbsent(target, current);
+          }
+        }
+      }
+      targetOfKeepout.put(keepout, target);
+    }
+    for (Map.Entry<Integer, Integer> holeClass : sourceOfHoleClass.entrySet()) {
+      int classNo = holeClass.getKey();
+      int source = holeClass.getValue();
+      for (int layer = 0; layer < matrix.getLayerCount(); layer++) {
+        for (int other = 1; other < matrix.getClassCount(); other++) {
+          // Never reduce an existing requirement: hole clearance is a floor on top of the
+          // clearance the keepout would otherwise get. Between two hole classes, from both sources.
+          int otherSource = sourceOfHoleClass.getOrDefault(other, other);
+          int value =
+              Math.max(holeClearanceBoardUnits, matrix.getValue(source, otherSource, layer, false));
+          matrix.setValue(classNo, other, layer, value);
+          matrix.setValue(other, classNo, layer, value);
+        }
       }
     }
     int reclassified = 0;
-    for (app.freerouting.board.model.items.ObstacleArea keepout : holeKeepouts) {
-      if (keepout.clearanceClassIndex() != holeEdgeClassNo) {
-        keepout.setClearanceClassIndex(holeEdgeClassNo);
+    for (Map.Entry<app.freerouting.board.model.items.ObstacleArea, Integer> entry :
+        targetOfKeepout.entrySet()) {
+      app.freerouting.board.model.items.ObstacleArea keepout = entry.getKey();
+      if (keepout.clearanceClassIndex() != entry.getValue()) {
+        keepout.setClearanceClassIndex(entry.getValue());
         keepout.clearDerivedData();
         reclassified++;
       }
     }
     return reclassified;
+  }
+
+  private Integer findDerivedHoleClassForSource(int sourceClassNo) {
+    for (Map.Entry<Integer, Integer> entry : derivedHoleClearanceSources.entrySet()) {
+      if (entry.getValue() == sourceClassNo) {
+        return entry.getKey();
+      }
+    }
+    return null;
   }
 
   private void applyCopperToEdgeClearanceOverride() {
@@ -775,6 +1073,7 @@ public class HeadlessBoardManager implements BoardManager {
     if (this.board.searchTreeManager != null) {
       this.board.searchTreeManager.insert(outline);
     }
+    outline.updateSlicesToTraceWidths();
 
     FRLogger.debug(
         "Applied copper-to-edge clearance override: "
@@ -1217,6 +1516,9 @@ public class HeadlessBoardManager implements BoardManager {
       this.routingJob.routerSettings.applyNetClassExclusions(this.board);
       applyKiCadDesignRules();
       applyKiCadNetTies();
+      applyKiCadProjectMinTrackWidth();
+      applyKiCadZoneFillRules();
+      applyKiCadNetlessCopper();
       applyCopperToEdgeClearanceOverride();
       applyHoleClearanceOverride();
       applyHoleToHole();
@@ -1393,20 +1695,35 @@ public class HeadlessBoardManager implements BoardManager {
    * @see #loadFromSpecctraDsn
    */
   public boolean saveAsSpecctraSessionSes(OutputStream outputStream, String designName) {
-    boolean wasSaveSuccessful;
-    try {
-      SesWriter.write(this.getRoutingBoard(), outputStream, designName);
-      wasSaveSuccessful = true;
-    } catch (IOException e) {
-      FRLogger.error("unable to write session file", e);
-      wasSaveSuccessful = false;
-    }
+    boolean wasSaveSuccessful = exportSpecctraSessionSes(outputStream, designName);
 
     if (wasSaveSuccessful) {
       originalBoardChecksum = calculateCrc32();
     }
 
     return wasSaveSuccessful;
+  }
+
+  /**
+   * Writes the current routing board state as a Specctra session (.ses) without recording it as the
+   * saved state.
+   *
+   * <p>Produces the same bytes as {@link #saveAsSpecctraSessionSes}, but leaves {@link
+   * #originalBoardChecksum} untouched, so the board is not serialised a second time as DSN for the
+   * checksum. Meant for output snapshots published while a job is still routing.
+   *
+   * @param outputStream the stream to write SES data to (caller must close)
+   * @param designName the design name to include in the SES file header
+   * @return true if the export was successful, false if an error occurred
+   */
+  public boolean exportSpecctraSessionSes(OutputStream outputStream, String designName) {
+    try {
+      SesWriter.write(this.getRoutingBoard(), outputStream, designName);
+      return true;
+    } catch (IOException e) {
+      FRLogger.error("unable to write session file", e);
+      return false;
+    }
   }
 
   /**
@@ -1417,8 +1734,29 @@ public class HeadlessBoardManager implements BoardManager {
    * @return true if save was successful, false otherwise
    */
   public boolean saveAsFusionScriptScr(OutputStream outputStream, String designName) {
+    return writeFusionScriptScr(outputStream, designName, true);
+  }
+
+  /**
+   * Writes the current routing board state as an Autodesk Fusion script (.scr) without recording it
+   * as the saved state; see {@link #exportSpecctraSessionSes}.
+   *
+   * @param outputStream target output stream for the script
+   * @param designName name of the design
+   * @return true if the export was successful, false otherwise
+   */
+  public boolean exportFusionScriptScr(OutputStream outputStream, String designName) {
+    return writeFusionScriptScr(outputStream, designName, false);
+  }
+
+  private boolean writeFusionScriptScr(
+      OutputStream outputStream, String designName, boolean recordSavedState) {
     try (java.io.ByteArrayOutputStream sesBaos = new java.io.ByteArrayOutputStream()) {
-      if (!saveAsSpecctraSessionSes(sesBaos, designName)) {
+      boolean sessionWritten =
+          recordSavedState
+              ? saveAsSpecctraSessionSes(sesBaos, designName)
+              : exportSpecctraSessionSes(sesBaos, designName);
+      if (!sessionWritten) {
         return false;
       }
       try (java.io.ByteArrayInputStream sesBais =

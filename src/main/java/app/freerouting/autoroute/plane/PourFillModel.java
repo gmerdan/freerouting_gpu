@@ -406,7 +406,7 @@ public final class PourFillModel {
       ConductionArea area, BasicBoard board, Collection<? extends Item> contacts) {
     IntBox box = area.boundingBox();
     if (box == null || contacts.isEmpty()) {
-      return new Evaluation(new PlaneFractureResult(Map.of(), Set.of()), null, 0);
+      return new Evaluation(PlaneFractureResult.strict(Map.of(), Set.of()), null, 0);
     }
     long started = System.nanoTime();
     PourFillModel model = new PourFillModel(area, board);
@@ -1246,7 +1246,7 @@ public final class PourFillModel {
             result.keptTo(),
             spokesReachingCopper(result));
     return new Evaluation(
-        new PlaneFractureResult(islands, connected), copper, (long) job.cols * job.rows);
+        PlaneFractureResult.strict(islands, connected), copper, (long) job.cols * job.rows);
   }
 
   /**

@@ -19,12 +19,6 @@ public interface IJFlexScanner {
   /** Reads the next token from the input file. */
   Object nextToken() throws IOException;
 
-  /**
-   * Returns the text of the last token as written in the file: for a keyword, its spelling there
-   * (the scanner ignores case).
-   */
-  String yytext();
-
   /** Reads the next token as a string from the input file. */
   String nextString();
 
@@ -41,4 +35,10 @@ public interface IJFlexScanner {
 
   /** Starts a new state. */
   void yybegin(int newState);
+
+  /**
+   * Returns the text of the last token as written in the file. Keywords are matched regardless of
+   * case, so this is the only way to tell {@code Signal} from {@code signal}.
+   */
+  String yytext();
 }

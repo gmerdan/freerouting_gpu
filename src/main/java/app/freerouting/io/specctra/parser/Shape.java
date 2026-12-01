@@ -103,23 +103,17 @@ public abstract class Shape {
     return layer;
   }
 
-  /**
-   * The layer name token of a shape as the scanner read it, or, for one of the reserved names
-   * {@code pcb} and {@code signal} written in another case, the name of the file's layer of that
-   * exact spelling, if there is one.
-   *
-   * <p>The scanner ignores case, so it read an inner layer the designer named "Signal" (KiCad keeps
-   * layer names in its export) as the pseudo layer {@code signal}, all signal layers: a plane on it
-   * was rejected, which failed the whole board, and a keepout on it was put on every signal layer.
-   * The reserved spelling keeps its meaning.
-   */
-  static Object layerNameToken(Object token, IJFlexScanner scanner, LayerStructure layerStructure) {
-    if (layerStructure == null || !(token == Keyword.PCB_SCOPE || token == Keyword.SIGNAL)) {
-      return token;
+  /** Returns the layer whose name is exactly {@code layerName}, or null if there is none. */
+  private static Layer findLayerByExactName(LayerStructure layerStructure, String layerName) {
+    if (layerStructure == null || layerName == null) {
+      return null;
     }
-    String written = scanner.yytext();
-    boolean reservedSpelling = written.equals(((Keyword) token).getName());
-    return !reservedSpelling && layerStructure.getNo(written) >= 0 ? written : token;
+    for (Layer layer : layerStructure.layers) {
+      if (layerName.equals(layer.name)) {
+        return layer;
+      }
+    }
+    return null;
   }
 
   /** Reads an object of type PolylinePath from the dsn-file. */
@@ -324,11 +318,23 @@ public abstract class Shape {
     try {
       Layer polygonLayer = null;
       boolean layerOk = true;
-      Object nextToken = layerNameToken(scanner.nextToken(), scanner, layerStructure);
-      if (nextToken == Keyword.PCB_SCOPE) {
-        polygonLayer = Layer.PCB;
-      } else if (nextToken == Keyword.SIGNAL) {
-        polygonLayer = Layer.SIGNAL;
+      Object nextToken = scanner.nextToken();
+      if (nextToken == Keyword.PCB_SCOPE || nextToken == Keyword.SIGNAL) {
+        // The scanner matches keywords regardless of case, so a layer that the CAD tool named
+        // "Signal" arrives here as the keyword. Like getLayer() for the other shapes, only the
+        // exact keyword spelling means the layer type; another spelling names that layer when
+        // the board has one.
+        Layer namedLayer =
+            ((Keyword) nextToken).getName().equals(scanner.yytext())
+                ? null
+                : findLayerByExactName(layerStructure, scanner.yytext());
+        if (namedLayer != null) {
+          polygonLayer = namedLayer;
+        } else if (nextToken == Keyword.PCB_SCOPE) {
+          polygonLayer = Layer.PCB;
+        } else {
+          polygonLayer = Layer.SIGNAL;
+        }
       } else {
         if (layerStructure == null) {
           FRLogger.warn(

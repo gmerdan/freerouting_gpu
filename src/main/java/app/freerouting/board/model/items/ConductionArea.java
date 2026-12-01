@@ -2,6 +2,7 @@ package app.freerouting.board.model.items;
 
 import app.freerouting.autoroute.plane.FastPlaneConnectivityGrid;
 import app.freerouting.autoroute.plane.PlaneConnectivityStats;
+import app.freerouting.autoroute.plane.PlaneOutlineSmoothing;
 import app.freerouting.autoroute.plane.PourFillModel;
 import app.freerouting.board.actions.ItemInfoPrinter;
 import app.freerouting.board.actions.ItemSelectionFilter;
@@ -35,6 +36,8 @@ import java.util.TreeSet;
 /** A ObstacleArea, which can be electrically connected to other items. */
 public class ConductionArea extends ObstacleArea implements Connectable {
 
+  private static final long serialVersionUID = 9006217382369120553L;
+
   private static final double PLANE_HATCH_OPACITY = 0.85;
 
   private boolean isObstacle;
@@ -42,6 +45,149 @@ public class ConductionArea extends ObstacleArea implements Connectable {
 
   /** How the pour is filled (KiCad zone settings), or null for the defaults. */
   private PourSettings pourSettings;
+
+  /** The clearance the fill of the zone keeps to foreign copper, in board units; 0 if unknown. */
+  private int fillClearance;
+
+  /** The narrowest neck the fill of the zone keeps, in board units; 0 if unknown. */
+  private int fillMinWidth;
+
+  /** How the fill connects the pads of the net; null if unknown. */
+  private PadPlaneConnection.Mode padConnection;
+
+  /** The gap of the thermal reliefs of the fill, in board units. */
+  private int thermalGap;
+
+  /** The width of the spokes of the thermal reliefs of the fill, in board units. */
+  private int thermalSpokeWidth;
+
+  /** The distance the fill keeps to the edge of the board, in board units; 0 if unknown. */
+  private int fillEdgeClearance;
+
+  /** Whether the corners of the outline are rounded before the fill (fillets). */
+  private boolean cornerFillets;
+
+  /**
+   * The radius of the fillets, or the distance of the chamfers, of the corners of the outline
+   * before the fill, in board units; 0 for sharp corners.
+   */
+  private int cornerSmoothing;
+
+  /** The outline with its corners smoothed, built on first use. */
+  private transient Area smoothedArea;
+
+  /**
+   * Sets how the host CAD system fills this area, when the design file does not say it: the
+   * clearance the fill keeps to the copper of other nets, if larger than the clearance of the
+   * clearance classes, and the minimum width below which a neck of the fill is removed. Both are in
+   * board units; 0 means unknown. They only change where this area counts as fractured.
+   */
+  public void setFillRules(int clearance, int minWidth) {
+    this.fillClearance = Math.max(0, clearance);
+    this.fillMinWidth = Math.max(0, minWidth);
+    this.clearDerivedData();
+  }
+
+  /** The clearance set by {@link #setFillRules(int, int)}, in board units; 0 if unknown. */
+  public int getFillClearance() {
+    return this.fillClearance;
+  }
+
+  /** The minimum width set by {@link #setFillRules(int, int)}, in board units; 0 if unknown. */
+  public int getFillMinWidth() {
+    return this.fillMinWidth;
+  }
+
+  /**
+   * Sets how the host CAD system connects the pads of the net to the fill of this area, when the
+   * design file does not say it: the kind of connection, and for thermal reliefs their gap and the
+   * width of their spokes, in board units. A pad can override them ({@link
+   * Pin#setPlaneConnection}). They only change on which island of this area a pad counts.
+   */
+  public void setPadConnectionRules(
+      PadPlaneConnection.Mode padConnection, int thermalGap, int thermalSpokeWidth) {
+    this.padConnection = padConnection;
+    this.thermalGap = Math.max(0, thermalGap);
+    this.thermalSpokeWidth = Math.max(0, thermalSpokeWidth);
+    this.clearDerivedData();
+  }
+
+  /**
+   * Sets the distance the fill of the host CAD system keeps to the edge of the board, in board
+   * units, when it is not the clearance of the fill to other copper.
+   */
+  public void setFillEdgeClearance(int edgeClearance) {
+    this.fillEdgeClearance = Math.max(0, edgeClearance);
+    this.clearDerivedData();
+  }
+
+  /** The distance set by {@link #setFillEdgeClearance}, in board units; 0 if unknown. */
+  public int getFillEdgeClearance() {
+    return this.fillEdgeClearance;
+  }
+
+  /**
+   * Sets how the host CAD system smooths the corners of the outline before it fills it: fillets of
+   * this radius, or chamfers at this distance from each corner, in board units; 0 for sharp
+   * corners.
+   */
+  public void setFillCornerSmoothing(boolean fillets, int distance) {
+    this.cornerFillets = fillets;
+    this.cornerSmoothing = Math.max(0, distance);
+    this.smoothedArea = null;
+    this.clearDerivedData();
+  }
+
+  /** Whether the corners are rounded, by {@link #setFillCornerSmoothing}. */
+  public boolean hasCornerFillets() {
+    return this.cornerFillets;
+  }
+
+  /** The distance set by {@link #setFillCornerSmoothing}, in board units; 0 for sharp corners. */
+  public int getCornerSmoothing() {
+    return this.cornerSmoothing;
+  }
+
+  /**
+   * The outline that the fill of the host CAD system follows: the area with its corners smoothed as
+   * {@link #setFillCornerSmoothing} says, or the area itself.
+   */
+  public Area getFillOutline() {
+    Area area = getArea();
+    if (this.cornerSmoothing <= 0 || area == null) {
+      return area;
+    }
+    if (this.smoothedArea == null) {
+      this.smoothedArea =
+          PlaneOutlineSmoothing.smooth(area, this.cornerFillets, this.cornerSmoothing);
+    }
+    return this.smoothedArea;
+  }
+
+  /** The connection set by {@link #setPadConnectionRules}; null if unknown. */
+  public PadPlaneConnection.Mode getPadConnection() {
+    return this.padConnection;
+  }
+
+  /** The thermal gap set by {@link #setPadConnectionRules}, in board units. */
+  public int getThermalGap() {
+    return this.thermalGap;
+  }
+
+  /** The spoke width set by {@link #setPadConnectionRules}, in board units. */
+  public int getThermalSpokeWidth() {
+    return this.thermalSpokeWidth;
+  }
+
+  /**
+   * The distance from the copper of a foreign item within which the fill of this area carries no
+   * current: the larger of {@code clearance} (the value of the clearance classes) and the clearance
+   * of the fill, plus half the minimum width of the fill. Two obstacles closer than twice this
+   * distance leave a neck narrower than the minimum width, which the fill does not keep.
+   */
+  public double fillKeepout(double clearance) {
+    return Math.max(clearance, this.fillClearance) + this.fillMinWidth / 2.0;
+  }
 
   public boolean getIsFilled() {
     return this.isFilled;
@@ -76,6 +222,7 @@ public class ConductionArea extends ObstacleArea implements Connectable {
   private transient PourFillModel.FillWithoutRouting cachedFillWithoutRouting;
 
   private transient long cachedFillWithoutRoutingStamp = -1;
+  private transient FastPlaneConnectivityGrid.FractureMemo fractureMemo;
 
   /** Creates a new instance of ConductionArea. */
   public ConductionArea(
@@ -116,6 +263,7 @@ public class ConductionArea extends ObstacleArea implements Connectable {
     this.cachedFractureRevision = -1;
     this.cachedNetAssignmentStamp = -1;
     this.cachedFractureResult = null;
+    this.fractureMemo = null;
     this.cachedFractureRegion = null;
     this.cachedPourCopper = null;
     this.cachedRunIslands = null;
@@ -292,7 +440,7 @@ public class ConductionArea extends ObstacleArea implements Connectable {
 
   @Override
   public Item copy(int id) {
-    ConductionArea copy =
+    ConductionArea result =
         new ConductionArea(
             getRelativeArea(),
             getLayer(),
@@ -307,24 +455,26 @@ public class ConductionArea extends ObstacleArea implements Connectable {
             isObstacle,
             getFixedState(),
             board);
-    copy.pourSettings = this.pourSettings;
-    return copy;
+    result.pourSettings = this.pourSettings;
+    result.fillClearance = this.fillClearance;
+    result.fillMinWidth = this.fillMinWidth;
+    result.padConnection = this.padConnection;
+    result.thermalGap = this.thermalGap;
+    result.thermalSpokeWidth = this.thermalSpokeWidth;
+    result.fillEdgeClearance = this.fillEdgeClearance;
+    result.cornerFillets = this.cornerFillets;
+    result.cornerSmoothing = this.cornerSmoothing;
+    return result;
   }
 
   /**
-   * Whether this area is dead copper: a piece of a fill smaller than 1 mm\u00b2 (the threshold of
-   * {@code DesignRulesChecker.getZoneIslandViolations}), on a layer without traces, that touches
-   * nothing of its net. A zone with no connection yet keeps all its islands when it is filled, so
-   * an unrouted board can carry such pieces between the vias of another net: no via fits there, and
-   * they are no incomplete connection.
+   * Whether this conduction area is dead copper: a board-attached copper pour fragment (on either a
+   * signal or power layer) that has no normal contacts with any other item of its net. Such
+   * floating islands are skipped by {@code BatchAutorouter.coversAllPlanesOfNet} and are not
+   * counted as incomplete connections.
    */
   public boolean isDeadCopper() {
-    if (board == null || board.layerStructure.layers[getLayer()].isSignal) {
-      return false;
-    }
-    double mm = board.communication.getResolution(Unit.MM);
-    IntBox box = getArea().boundingBox();
-    if ((double) box.width() * box.height() >= mm * mm) {
+    if (board == null) {
       return false;
     }
     return getNormalContacts().isEmpty();
@@ -446,6 +596,137 @@ public class ConductionArea extends ObstacleArea implements Connectable {
   }
 
   /**
+   * Returns true if the connected set reaches an unfractured plane of the net, and no other
+   * unfractured plane of the net that carries a pin is left in the unconnected set. A net can have
+   * several disjoint planes (for example two zones of the same net on one layer): being on one of
+   * them does not connect an item to the pads of the others, so the connection must still be
+   * routed. A plane piece that no pin of the net reaches (a floating fill fragment) does not need a
+   * connection: routing to it would only add an antenna, and a connected set without a pin that
+   * reaches such a fragment is not routed either.
+   *
+   * @param connectedSet the connected set of the item to route
+   * @param unconnectedSet the items of the same net outside {@code connectedSet}
+   * @param netNo the net of the connection
+   * @return true if the connection can be left to the planes the item already touches
+   */
+  public static boolean coversAllPlanesOfNet(
+      Collection<Item> connectedSet, Collection<Item> unconnectedSet, int netNo) {
+    boolean onPlane = false;
+    boolean hasPin = false;
+    for (Item item : connectedSet) {
+      if (item instanceof ConductionArea ca && !ca.isFractured()) {
+        onPlane = true;
+      } else if (item instanceof Pin) {
+        hasPin = true;
+      }
+    }
+    if (!onPlane) {
+      return false;
+    }
+    if (!hasPin) {
+      // a floating fragment, or copper that only hangs on one: nothing needs it
+      return true;
+    }
+    for (Item item : unconnectedSet) {
+      if (item instanceof ConductionArea ca && !ca.isFloatingFragment(netNo)) {
+        return false;
+      }
+    }
+    for (Item item : connectedSet) {
+      if (item instanceof ConductionArea ca && ca.hasUnreachedPinIsland(connectedSet)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if no pin of the net is reached from this conduction area: a fill piece that the
+   * net needs no connection to (see {@link #coversAllPlanesOfNet}).
+   */
+  public boolean isFloatingFragment(int netNo) {
+    if (isFractured()) {
+      return !hasPinOnAnyIsland(netNo);
+    }
+    return !reachesPinOfNet(netNo);
+  }
+
+  /** Returns true if any island of this fractured conduction area contains a pin. */
+  public boolean hasPinOnAnyIsland() {
+    return hasPinOnAnyIsland(0);
+  }
+
+  /**
+   * Returns true if any island of this fractured conduction area contains a pin belonging to {@code
+   * netNo} (or any pin when {@code netNo <= 0}).
+   */
+  public boolean hasPinOnAnyIsland(int netNo) {
+    FastPlaneConnectivityGrid.PlaneFractureResult res = getFractureResult();
+    if (res == null || !res.isFractured) {
+      return false;
+    }
+    for (List<Item> island : res.islandItems.values()) {
+      for (Item item : island) {
+        if (item instanceof Pin && (netNo <= 0 || item.containsNet(netNo))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if this fractured conduction area has an island containing a pin that is not in
+   * {@code connectedSet}.
+   */
+  public boolean hasUnreachedPinIsland(Collection<Item> connectedSet) {
+    FastPlaneConnectivityGrid.PlaneFractureResult res = getFractureResult();
+    if (res == null || !res.isFractured) {
+      return false;
+    }
+    for (List<Item> island : res.islandItems.values()) {
+      for (Item item : island) {
+        if (item instanceof Pin && !connectedSet.contains(item)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a pin of the net can be reached from this conduction area through items of the
+   * net. A plane piece without such a pin is a floating fragment.
+   */
+  public boolean reachesPinOfNet(int netNo) {
+    for (Item item : getConnectedSet(netNo)) {
+      if (item instanceof Pin) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Collects one representative {@link Pin} from each island of this fractured conduction area that
+   * contains a pin.
+   */
+  public void collectPinsOnFracturedIslands(Collection<Pin> out) {
+    FastPlaneConnectivityGrid.PlaneFractureResult res = getFractureResult();
+    if (res == null || !res.isFractured) {
+      return;
+    }
+    for (List<Item> island : res.islandItems.values()) {
+      for (Item item : island) {
+        if (item instanceof Pin pin) {
+          out.add(pin);
+          break;
+        }
+      }
+    }
+  }
+
+  /**
    * Returns true if this conduction area is split into multiple isolated copper islands by
    * obstacles.
    */
@@ -468,6 +749,31 @@ public class ConductionArea extends ObstacleArea implements Connectable {
     this.cachedRunIslands = null;
   }
 
+  /**
+   * Returns what a copy of this conduction area may reuse of its fracture analysis, or null. Called
+   * while the board is written for a deep copy, so the board does not change meanwhile.
+   */
+  public FastPlaneConnectivityGrid.FractureMemo fractureMemoForCopy() {
+    FastPlaneConnectivityGrid.FractureMemo memo = this.fractureMemo;
+    if (memo == null || this.board == null) {
+      return null;
+    }
+    return memo.detach(getArea());
+  }
+
+  /**
+   * Gives this conduction area, the deep copy of another one, the fracture memo of its original
+   * (see {@link #fractureMemoForCopy}). The memo checks its inputs on every lookup, so it only
+   * saves the rasterization and the flood fill when the copy still has the same plane.
+   */
+  public void adoptFractureMemo(FastPlaneConnectivityGrid.FractureMemo detached) {
+    if (detached == null || this.board == null) {
+      return;
+    }
+    BasicBoard copyBoard = this.board;
+    this.fractureMemo = detached.attach(getArea(), copyBoard::getItem);
+  }
+
   /** Returns the cached or freshly computed fracture analysis result for this conduction area. */
   public FastPlaneConnectivityGrid.PlaneFractureResult getFractureResult() {
     if (this.board == null || PLANE_FRACTURE_DISABLED) {
@@ -478,13 +784,15 @@ public class ConductionArea extends ObstacleArea implements Connectable {
     if (this.cachedFractureResult != null
         && this.cachedNetAssignmentStamp == currentNetAssignmentStamp) {
       // The analysis depends only on the items of this layer near the area: a change elsewhere on
-      // the board leaves it valid.
+      // the board leaves it valid. The legacy analysis gives its own box, or none when it does not
+      // know it; the KiCad pour model keeps the region of the area and of the pours around it.
+      IntBox region =
+          this.cachedFractureResult.dependencyBox != null
+              ? this.cachedFractureResult.dependencyBox
+              : this.cachedFractureRegion;
       if (this.cachedFractureRevision == currentRevision
-          || (this.cachedFractureRegion != null
-              && !this.board
-                  .changeJournal()
-                  .changedSince(
-                      this.cachedFractureRevision, this.getLayer(), this.cachedFractureRegion))) {
+          || (region != null
+              && !this.board.changedSince(this.cachedFractureRevision, getLayer(), region))) {
         this.cachedFractureRevision = currentRevision;
         PlaneConnectivityStats.recordCacheHit();
         return this.cachedFractureResult;
@@ -500,14 +808,20 @@ public class ConductionArea extends ObstacleArea implements Connectable {
       this.cachedRunIslands = null;
       cells = evaluation.cells();
     } else {
+      FastPlaneConnectivityGrid.FractureMemo memo = this.fractureMemo;
+      if (memo == null) {
+        memo = new FastPlaneConnectivityGrid.FractureMemo();
+        this.fractureMemo = memo;
+      }
       FastPlaneConnectivityGrid connectivityGrid = new FastPlaneConnectivityGrid();
-      this.cachedFractureResult = connectivityGrid.evaluateFracture(this, this.board, contacts);
+      this.cachedFractureResult =
+          connectivityGrid.evaluateFracture(this, this.board, contacts, memo);
       cells = (long) connectivityGrid.getCols() * connectivityGrid.getRows();
     }
     PlaneConnectivityStats.recordEvaluation(System.nanoTime() - started, cells);
     this.cachedFractureRevision = currentRevision;
     this.cachedNetAssignmentStamp = currentNetAssignmentStamp;
-    this.cachedFractureRegion = fractureRegion();
+    this.cachedFractureRegion = usesPourModel() ? fractureRegion() : null;
     return this.cachedFractureResult;
   }
 
@@ -667,11 +981,12 @@ public class ConductionArea extends ObstacleArea implements Connectable {
 
   /**
    * Whether the fill of this pour joins both ends of {@code trace}, which touches it at both: with
-   * the KiCad pour model, when the islands at its ends meet; otherwise always.
+   * the KiCad pour model, when the islands at its ends meet; otherwise as {@link #joinsEndsOf}
+   * tells (a fractured plane joins them only on a common island).
    */
   public boolean joinsEnds(Trace trace) {
     if (!walksByIsland()) {
-      return true;
+      return joinsEndsOf(trace);
     }
     return !Collections.disjoint(islandsAtEnd(trace, true), islandsAtEnd(trace, false));
   }
@@ -840,14 +1155,14 @@ public class ConductionArea extends ObstacleArea implements Connectable {
       return;
     }
 
-    // Determine which islands have already been contacted by items in result
+    // Determine which islands have already been contacted by items in result. A trace whose ends
+    // touch two islands is in both.
     Set<Integer> reachedIslands = new HashSet<>();
     for (Item resItem : result) {
       if (resItem != this && resItem.sharesNet(this) && resItem.sharesLayer(this)) {
         for (Map.Entry<Integer, List<Item>> entry : fractureResult.islandItems.entrySet()) {
           if (entry.getValue().contains(resItem)) {
             reachedIslands.add(entry.getKey());
-            break;
           }
         }
       }
@@ -874,6 +1189,84 @@ public class ConductionArea extends ObstacleArea implements Connectable {
     }
   }
 
+  /**
+   * Returns true if the first or last corner of a trace of the net touches the fill of this area:
+   * false for an end in the clearance band of foreign copper, or in the relief of a pad.
+   */
+  public boolean touchesEndOf(Trace trace, boolean first) {
+    FastPlaneConnectivityGrid.PlaneFractureResult fractureResult = getFractureResult();
+    if (fractureResult == null) {
+      return true;
+    }
+    int[] islands = fractureResult.endIslands(trace, first);
+    return islands == null || islands.length > 0;
+  }
+
+  /**
+   * Returns true if this area joins the two ends of a trace of its net, so that the trace closes a
+   * cycle with it. An area in one piece joins any two points of it. A fractured area joins them
+   * only if they touch a common island: a trace that bridges a cut of the area is no cycle.
+   */
+  public boolean joinsEndsOf(Trace trace) {
+    FastPlaneConnectivityGrid.PlaneFractureResult fractureResult = getFractureResult();
+    if (fractureResult == null || !fractureResult.isFractured) {
+      return true;
+    }
+    int[] first = fractureResult.endIslands(trace, true);
+    int[] last = fractureResult.endIslands(trace, false);
+    if (first == null || last == null) {
+      return true;
+    }
+    for (int a : first) {
+      for (int b : last) {
+        if (a == b) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Completes a connected set that passes through fractured conduction areas. Such an area opens
+   * only the islands reached when the walk first meets it; an island reached later, through a via
+   * and another layer, stays closed, so the result depends on the walk order. This adds, until
+   * nothing changes, the items of every island of a fractured area in {@code result} that holds an
+   * item of {@code result}.
+   */
+  static void addLaterReachedIslands(Set<Item> result, int netNumber, boolean stopAtPlane) {
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      List<ConductionArea> fractured = new ArrayList<>();
+      for (Item item : result) {
+        if (item instanceof ConductionArea ca && ca.board != null && ca.isFractured()) {
+          fractured.add(ca);
+        }
+      }
+      for (ConductionArea ca : fractured) {
+        for (List<Item> island : ca.getFractureResult().islandItems.values()) {
+          boolean reached = false;
+          for (Item item : island) {
+            if (item != ca && result.contains(item)) {
+              reached = true;
+              break;
+            }
+          }
+          if (!reached) {
+            continue;
+          }
+          for (Item item : island) {
+            if (item != ca && (netNumber <= 0 || item.containsNet(netNumber)) && result.add(item)) {
+              item.getConnectedSetRecu(result, netNumber, stopAtPlane);
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
   @Override
   boolean isCycleRecu(
       Set<Item> visitedItems, Item searchItem, Item comeFromItem, boolean ignoreAreas) {
@@ -888,16 +1281,47 @@ public class ConductionArea extends ObstacleArea implements Connectable {
       return super.isCycleRecu(visitedItems, searchItem, comeFromItem, ignoreAreas);
     }
 
-    Integer fromIsland = null;
-    if (comeFromItem != null) {
+    // The islands the walk enters from comeFromItem. The walk for a cycle through a trace starts
+    // at its first corner: from the trace itself, only the islands of that end are entered, and the
+    // trace closes a cycle if its last corner touches one of them.
+    Set<Integer> fromIslands = null;
+    if (comeFromItem != null && fractureResult.isStrict()) {
+      // KiCad pour model: the walk enters from the first island of the item it came from
       for (Map.Entry<Integer, List<Item>> entry : fractureResult.islandItems.entrySet()) {
         if (entry.getValue().contains(comeFromItem)) {
-          fromIsland = entry.getKey();
+          fromIslands = Set.of(entry.getKey());
           break;
         }
       }
-      if (fromIsland == null && fractureResult.isStrict()) {
+      if (fromIslands == null) {
         return false; // the fill does not reach the item the walk came from
+      }
+    } else if (comeFromItem != null) {
+      int[] startIslands =
+          comeFromItem == searchItem ? fractureResult.endIslands(comeFromItem, true) : null;
+      if (startIslands != null) {
+        fromIslands = new HashSet<>();
+        for (int island : startIslands) {
+          fromIslands.add(island);
+        }
+        for (int island : fractureResult.endIslands(comeFromItem, false)) {
+          if (fromIslands.contains(island)) {
+            return true;
+          }
+        }
+      } else {
+        for (Map.Entry<Integer, List<Item>> entry : fractureResult.islandItems.entrySet()) {
+          if (entry.getValue().contains(comeFromItem)) {
+            if (fromIslands == null) {
+              fromIslands = new HashSet<>();
+            }
+            fromIslands.add(entry.getKey());
+          }
+        }
+        if (fromIslands == null && fractureResult.traceEndIslands.containsKey(comeFromItem)) {
+          // a trace whose ends touch no fill of this area
+          return false;
+        }
       }
     }
 
@@ -912,11 +1336,14 @@ public class ConductionArea extends ObstacleArea implements Connectable {
       if (fractureResult.isStrict() && !fractureResult.connectedContacts.contains(currentContact)) {
         continue;
       }
-      if (fromIsland != null) {
+      if (fromIslands != null) {
         boolean onSameIsland = false;
-        List<Item> islandMembers = fractureResult.islandItems.get(fromIsland);
-        if (islandMembers != null && islandMembers.contains(currentContact)) {
-          onSameIsland = true;
+        for (int island : fromIslands) {
+          List<Item> islandMembers = fractureResult.islandItems.get(island);
+          if (islandMembers != null && islandMembers.contains(currentContact)) {
+            onSameIsland = true;
+            break;
+          }
         }
         if (!onSameIsland) {
           continue;

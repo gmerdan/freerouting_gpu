@@ -40,7 +40,8 @@ flowchart TD
         IO["**io.specctra**\nDSN / SES reader-writer"]
         BOARD["**board.model/facade/state/actions/trace + searchtree + optimize**\nLive board model · search trees · optimization"]
         RULES["**rules**\nNets · clearances"]
-        AR["**autoroute.pipeline + maze + expansion + drill + path + decoupling + plane + raster + global + gpu**\nRouting stages · maze · expansion · path · decoupling · plane · raster rescue · global routing · GPU"]
+        AR["**autoroute.pipeline + maze + expansion + drill + path + decoupling + plane + fanout + raster + global + gpu**
+Routing stages · maze · expansion · path · decoupling · plane · BGA fanout · raster rescue · global routing · GPU"]
         DRC["**drc**\nDesign-rule checking"]
         GEO["**geometry.planar**\nShapes · points · math"]
     end
@@ -353,6 +354,14 @@ Negotiated-congestion global routing (`GlobalRouter`, PathFinder) on a G-cell ca
 `GpuRuntime` loads the optional native `frgpu` CUDA library (`native/frgpu`) through the Foreign
 Function and Memory API. Every GPU path has a Java fallback with the same result.
 
+### `app.freerouting.autoroute.fanout`
+
+Deterministic CPU multi-layer BGA footprint analysis and escape fanout preprocessing.
+
+- `BgaFootprintDetector` — Deterministic classification of dense Ball Grid Array packages ($\ge \text{bga\_escape\_min\_pins}$, pitch $\le 1.27\text{ mm}$), Chebyshev concentric ring peeling, sector decomposition, plane-drop identification, and multi-layer stackup distribution.
+- `BgaEscapeSolver` — Deterministic ring-staged CPU wavefront solver that assigns surface-layer escapes and 4-quadrant interstitial dogbone via proposals using a pitch-harmonic quantized cell grid.
+- `BgaEscapeCommitter` — Authoritative continuous host DRC verification (`RoutingBoard.checkTraceSegment`, `HoleSpacing.clear`, search-tree clearances), 4-corner interstitial fallback, continuous `okLength` truncation, and transactional board insertion with `USER_FIXED` tail-removal protection.
+
 ### `app.freerouting.autoroute`
 
 Remaining autoroute support types and routing diagnostics. The implementation families are kept in
@@ -446,7 +455,7 @@ Analytics telemetry and metrics dispatch (`FRAnalytics`, `BigQueryClient`, `Segm
 
 ### `app.freerouting.io`
 
-Board and design file input/output serialization, parsing, and multi-format generation. Specific formats include Specctra (`io.specctra`), KiCad JSON and KiCad custom design rules (`io.kicad`; `KiCadDesignRulesTranslator` applies a `.kicad_dru` to a board loaded from DSN), and multi-output synthesis (`MultiOutputGenerator`).
+Board and design file input/output serialization, parsing, and multi-format generation. Specific formats include Specctra (`io.specctra`), KiCad JSON, KiCad custom design rules and project settings (`io.kicad`; `KiCadDesignRulesTranslator` applies a `.kicad_dru` to a board loaded from DSN, `KiCadProject` reads the minimum track and connection widths, the copper to edge clearance and the hole clearance of a `.kicad_pro`, `KiCadBoardZones` the clearance, the minimum width, the corner smoothing and the pad connection (solid, thermal relief, none) of the zones and pads of a `.kicad_pcb`, and the `trace_min` of a KiCad 5 board), and multi-output synthesis (`MultiOutputGenerator`).
 
 ### `app.freerouting.management`
 
@@ -456,6 +465,11 @@ Headless board management (using `BoardManager` and `HeadlessBoardManager`), com
 
 Shared application data such as routing jobs, sessions, job/board-file events (`core.events`),
 scoring (`core.scoring`), CLI result manifests (`core.results`), and board library definitions (`core.library`).
+
+### `app.freerouting.core.facade`
+
+Single-entry, in-memory headless routing facade (`FreeroutingHeadlessEngine`, `HeadlessRoutingRequest`, `HeadlessRoutingResult`, `CancellationToken`, `HeadlessRoutingProgressListener`).
+Acts as the primary driving port of the routing engine, executing board parsing, settings resolution, pipeline execution, DRC, and SES serialization synchronously on the caller thread without requiring disk I/O, daemon schedulers, GUI managers, or cloud telemetry. Designed for embedding in WebAssembly (TeaVM, CheerpJ), Web Workers, CLI pipelines, microservices, and in-memory unit tests.
 
 ### `app.freerouting.settings`
 
@@ -493,6 +507,7 @@ Several implementation areas live one level below the top-level package grouping
 - `app.freerouting.api.v1`, `app.freerouting.api.dto`, `app.freerouting.api.security`, and `app.freerouting.api.dev` contain the public controllers, payloads, authentication, and mocked endpoints; start with [JobControllerV1.java](../src/main/java/app/freerouting/api/v1/JobControllerV1.java), [BoardFilePayload.java](../src/main/java/app/freerouting/api/dto/BoardFilePayload.java), and [ApiKeyValidationService.java](../src/main/java/app/freerouting/api/security/ApiKeyValidationService.java).
 - `app.freerouting.autoroute.events` contains routing event callbacks; start with [BoardUpdatedEvent.java](../src/main/java/app/freerouting/autoroute/events/BoardUpdatedEvent.java).
 - `app.freerouting.autoroute.pipeline` contains the shared routing sequencer; start with [RoutingPipeline.java](../src/main/java/app/freerouting/autoroute/pipeline/RoutingPipeline.java).
+- `app.freerouting.autoroute.fanout` contains deterministic BGA footprint classification, wavefront escape solving, and DRC-checked escape committing; start with [BgaFootprintDetector.java](../src/main/java/app/freerouting/autoroute/fanout/BgaFootprintDetector.java).
 - `app.freerouting.board.searchtree` contains board spatial indexes; start with [SearchTreeManager.java](../src/main/java/app/freerouting/board/searchtree/SearchTreeManager.java).
 - `app.freerouting.board.facade` keeps board services behind the stable `BasicBoard` and `RoutingBoard`
   façades: item storage/connectivity/snapshots, routing operations/search, and routing undo/redo.

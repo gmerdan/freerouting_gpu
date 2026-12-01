@@ -8,6 +8,9 @@ import app.freerouting.board.model.items.Item;
 import app.freerouting.board.model.items.Pin;
 import app.freerouting.board.model.items.Trace;
 import app.freerouting.board.model.items.Via;
+import app.freerouting.board.model.structure.Unit;
+import app.freerouting.board.optimize.StepSlider;
+import app.freerouting.board.optimize.ViaNudger;
 import app.freerouting.core.ProgressThrottler;
 import app.freerouting.core.RouterCounters;
 import app.freerouting.core.RoutingJob;
@@ -17,10 +20,8 @@ import app.freerouting.core.scoring.BoardStatistics;
 import app.freerouting.datastructures.UndoableObjects;
 import app.freerouting.geometry.planar.FloatPoint;
 import app.freerouting.logger.FRLogger;
+import app.freerouting.settings.OptimizerPatience;
 import app.freerouting.settings.OptimizerSettings;
-import app.freerouting.settings.sources.DefaultSettings;
-import com.sun.management.ThreadMXBean;
-import java.lang.management.ManagementFactory;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -47,6 +48,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class BatchOptimizer extends NamedAlgorithm {
 
+  private CandidateTaskFactory candidateTaskFactory;
+
   protected final ProgressThrottler progressThrottler = new ProgressThrottler(1000);
   protected ReadSortedRouteItems sortedRouteItems;
   // In the first passes the ripup costs are increased for better performance.
@@ -55,6 +58,12 @@ public final class BatchOptimizer extends NamedAlgorithm {
   protected double minCumulativeTraceLength = 0.0;
   protected RoutingJob job;
   protected int totalItemsOptimized;
+
+  /** Returns the total number of candidate items evaluated by this optimizer run. */
+  public int getTotalItemsOptimized() {
+    return this.totalItemsOptimized;
+  }
+
   protected Long deadlineMs;
   protected boolean isTimedOut;
   protected RoutingBoard bestBoard;
@@ -121,36 +130,6 @@ public final class BatchOptimizer extends NamedAlgorithm {
     return true;
   }
 
-  private static float sampleCurrentThreadCpuSeconds() {
-    try {
-      ThreadMXBean threadMxBean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-      long cpuNanos = threadMxBean.getThreadCpuTime(Thread.currentThread().threadId());
-      return cpuNanos < 0 ? -1f : cpuNanos / 1_000_000_000.0f;
-    } catch (Throwable t) {
-      return -1f;
-    }
-  }
-
-  private static float sampleCurrentThreadAllocatedMb() {
-    try {
-      ThreadMXBean threadMxBean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-      threadMxBean.setThreadAllocatedMemoryEnabled(true);
-      long allocatedBytes = threadMxBean.getThreadAllocatedBytes(Thread.currentThread().threadId());
-      return allocatedBytes < 0 ? -1f : allocatedBytes / (1024.0f * 1024.0f);
-    } catch (Throwable t) {
-      return -1f;
-    }
-  }
-
-  private static float sampleHeapUsageMb() {
-    try {
-      long heapUsed = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
-      return heapUsed / (1024.0f * 1024.0f);
-    } catch (Throwable t) {
-      return 0f;
-    }
-  }
-
   /**
    * Evaluates whether optimization can be safely bypassed before starting the batch loop.
    *
@@ -207,9 +186,20 @@ public final class BatchOptimizer extends NamedAlgorithm {
           stats.bounds.minTraceLengthMm);
     }
 
-    // Guard 4: All vias mandatory layer transitions
-    if (this.board != null && areAllViasMandatoryLayerTransitions(this.board)) {
-      return "all vias on the board are mandatory layer transitions between SMD pins that cannot be eliminated";
+    // Guard 4: All vias mandatory layer transitions, and nothing left to shorten. Vias that cannot
+    // be removed say nothing about the traces: the optimizer also removes detours and loops.
+    if (this.board != null
+        && stats.bounds != null
+        && stats.bounds.minTraceLengthMm != null
+        && stats.bounds.minTraceLengthMm > 0
+        && stats.traces.totalLengthMm != null
+        && stats.traces.totalLengthMm <= stats.bounds.minTraceLengthMm * 1.05f
+        && areAllViasMandatoryLayerTransitions(this.board)) {
+      return String.format(
+          Locale.US,
+          "all vias on the board are mandatory layer transitions between SMD pins that cannot be eliminated and trace length (%.2f mm) is within 5%% of theoretical minimum (%.2f mm)",
+          stats.traces.totalLengthMm,
+          stats.bounds.minTraceLengthMm);
     }
 
     return null;
@@ -218,16 +208,22 @@ public final class BatchOptimizer extends NamedAlgorithm {
   /**
    * Checks if all vias on the board are mandatory layer transitions between SMD pins on different
    * layers, with no alternative routing possible.
+   *
+   * <p>Fixed vias are skipped, since the optimizer cannot remove them anyway. When every via is
+   * fixed, no via has been examined and this returns false: the vias say nothing about whether the
+   * traces can still be improved.
    */
   public static boolean areAllViasMandatoryLayerTransitions(RoutingBoard routingBoard) {
     Collection<Via> vias = routingBoard.getVias();
     if (vias.isEmpty()) {
       return false;
     }
+    int examinedViaCount = 0;
     for (Via via : vias) {
       if (via.isUserFixed()) {
         continue;
       }
+      examinedViaCount++;
       if (via.netCount() == 0) {
         return false;
       }
@@ -268,7 +264,7 @@ public final class BatchOptimizer extends NamedAlgorithm {
         return false;
       }
     }
-    return true;
+    return examinedViaCount > 0;
   }
 
   /** Optimize the route on the board. */
@@ -303,10 +299,25 @@ public final class BatchOptimizer extends NamedAlgorithm {
     String bypassReason = evaluatePreFlightGuards(initialStats);
     if (bypassReason != null) {
       job.logInfo("Skipping optimization stage: " + bypassReason + ".");
-      phase.durationSeconds = 0.0f;
-      phase.cpuSeconds = 0.0f;
-      phase.totalAllocatedGb = 0.0f;
-      phase.peakHeapMb = sampleHeapUsageMb();
+      long bypassStartNanos = System.nanoTime();
+      float bypassCpuStart = AutorouteRuntimeMetrics.currentThreadCpuSeconds();
+      float bypassAllocStart = AutorouteRuntimeMetrics.currentThreadAllocatedMb();
+      // The guards look at vias and trace length; the steps of a bundle cost neither.
+      if (slideSteps()) {
+        initialStats = board.getStatistics();
+      }
+      float bypassCpuEnd = AutorouteRuntimeMetrics.currentThreadCpuSeconds();
+      float bypassAllocEnd = AutorouteRuntimeMetrics.currentThreadAllocatedMb();
+      phase.durationSeconds = (float) ((System.nanoTime() - bypassStartNanos) / 1e9);
+      phase.cpuSeconds =
+          (bypassCpuStart >= 0f && bypassCpuEnd >= bypassCpuStart)
+              ? bypassCpuEnd - bypassCpuStart
+              : 0.0f;
+      phase.totalAllocatedGb =
+          (bypassAllocStart >= 0f && bypassAllocEnd >= bypassAllocStart)
+              ? (bypassAllocEnd - bypassAllocStart) / 1024.0f
+              : 0.0f;
+      phase.peakHeapMb = AutorouteRuntimeMetrics.currentHeapUsageMb();
       phase.after =
           RoutingResultManifest.PhaseSnapshot.fromBoardStatistics(
               initialStats, job.routerSettings, "current");
@@ -336,9 +347,9 @@ public final class BatchOptimizer extends NamedAlgorithm {
 
     // Capture start-of-session resource usage baselines
     long sessionStartMs = System.currentTimeMillis();
-    final float cpuSecondsStart = sampleCurrentThreadCpuSeconds();
-    final float allocMbStart = sampleCurrentThreadAllocatedMb();
-    float peakHeapMb = sampleHeapUsageMb();
+    final float cpuSecondsStart = AutorouteRuntimeMetrics.currentThreadCpuSeconds();
+    final float allocMbStart = AutorouteRuntimeMetrics.currentThreadAllocatedMb();
+    float peakHeapMb = AutorouteRuntimeMetrics.currentHeapUsageMb();
     workerCpuNanos.set(0);
     workerAllocBytes.set(0);
 
@@ -351,6 +362,13 @@ public final class BatchOptimizer extends NamedAlgorithm {
       }
     }
 
+    OptimizerPatience patience =
+        (this.settings.optimizer != null && this.settings.optimizer.patience != null)
+            ? this.settings.optimizer.patience
+            : OptimizerPatience.BALANCED;
+    float defaultThreshold = patience.getDefaultImprovementThreshold();
+    float effectiveImprovementThreshold = defaultThreshold;
+
     if (this.settings.optimizer != null
         && this.settings.optimizer.optimizationImprovementThreshold != null) {
       float threshold = this.settings.optimizer.optimizationImprovementThreshold;
@@ -360,9 +378,8 @@ public final class BatchOptimizer extends NamedAlgorithm {
                 Locale.US,
                 "Invalid optimizer improvement threshold: %.4f. Resetting to default %.2f%%.",
                 threshold,
-                DefaultSettings.DEFAULT_OPTIMIZER_IMPROVEMENT_THRESHOLD));
-        this.settings.optimizer.optimizationImprovementThreshold =
-            DefaultSettings.DEFAULT_OPTIMIZER_IMPROVEMENT_THRESHOLD;
+                defaultThreshold));
+        effectiveImprovementThreshold = defaultThreshold;
       } else if (threshold > 0.0f && threshold < 0.1f) {
         float scaled = threshold * 100.0f;
         job.logInfo(
@@ -372,7 +389,9 @@ public final class BatchOptimizer extends NamedAlgorithm {
                     + "Auto-scaling to percentage (%.2f%%).",
                 threshold,
                 scaled));
-        this.settings.optimizer.optimizationImprovementThreshold = scaled;
+        effectiveImprovementThreshold = scaled;
+      } else {
+        effectiveImprovementThreshold = threshold;
       }
     }
 
@@ -383,6 +402,7 @@ public final class BatchOptimizer extends NamedAlgorithm {
     int currentPass = 0;
     int passesWithoutGainInARow = 0;
     while ((this.settings.optimizer.maxPasses == null
+            || this.settings.optimizer.maxPasses <= 0
             || currentPass < this.settings.optimizer.maxPasses)
         && (this.settings.optimizer.maxItems == null
             || this.totalItemsOptimized < this.settings.optimizer.maxItems)
@@ -402,7 +422,7 @@ public final class BatchOptimizer extends NamedAlgorithm {
 
       boolean withPreferredDirections = currentPass % 2 != 0; // to create more variations
       optRoutePass(currentPass, withPreferredDirections);
-      peakHeapMb = Math.max(peakHeapMb, sampleHeapUsageMb());
+      peakHeapMb = Math.max(peakHeapMb, AutorouteRuntimeMetrics.currentHeapUsageMb());
 
       if (this.isTimedOut) {
         break;
@@ -491,14 +511,15 @@ public final class BatchOptimizer extends NamedAlgorithm {
       }
 
       if (scoreImprovement != -1
-          && scoreImprovement < this.settings.optimizer.optimizationImprovementThreshold) {
+          && effectiveImprovementThreshold > 0.0f
+          && scoreImprovement < effectiveImprovementThreshold) {
         job.logInfo(
             String.format(
                 Locale.US,
                 "Stopping optimizer because the improvement in this pass (%.4f%%) is below "
                     + "the threshold (%.2f%%).",
                 scoreImprovement,
-                this.settings.optimizer.optimizationImprovementThreshold));
+                effectiveImprovementThreshold));
         break;
       }
     }
@@ -536,24 +557,25 @@ public final class BatchOptimizer extends NamedAlgorithm {
     }
     this.bestBoard = null;
 
+    nudgeVias();
+    slideSteps();
+
     this.fireTaskStateChangedEvent(
         new TaskStateChangedEvent(this, TaskState.FINISHED, currentPass, this.board.getHash()));
 
     // Session summary
     double sessionDurationSeconds = (System.currentTimeMillis() - sessionStartMs) / 1000.0;
-    float cpuSecondsEnd = sampleCurrentThreadCpuSeconds();
-    float allocMbEnd = sampleCurrentThreadAllocatedMb();
-    float cpuSecondsMain =
-        cpuSecondsStart >= 0f && cpuSecondsEnd >= cpuSecondsStart
-            ? cpuSecondsEnd - cpuSecondsStart
-            : Math.max(0f, cpuSecondsEnd);
-    float allocMbMain =
-        allocMbStart >= 0f && allocMbEnd >= allocMbStart
-            ? allocMbEnd - allocMbStart
-            : Math.max(0f, allocMbEnd);
-    float cpuSecondsUsed = cpuSecondsMain + (workerCpuNanos.get() / 1_000_000_000.0f);
-    float allocMbUsed = allocMbMain + (workerAllocBytes.get() / (1024.0f * 1024.0f));
-    peakHeapMb = Math.max(peakHeapMb, sampleHeapUsageMb());
+    float cpuSecondsEnd = AutorouteRuntimeMetrics.currentThreadCpuSeconds();
+    float allocMbEnd = AutorouteRuntimeMetrics.currentThreadAllocatedMb();
+    boolean cpuSupported = cpuSecondsStart >= 0f && cpuSecondsEnd >= cpuSecondsStart;
+    boolean allocSupported = allocMbStart >= 0f && allocMbEnd >= allocMbStart;
+    float cpuSecondsMain = cpuSupported ? cpuSecondsEnd - cpuSecondsStart : 0f;
+    float allocMbMain = allocSupported ? allocMbEnd - allocMbStart : 0f;
+    long workerCpu = workerCpuNanos.get();
+    long workerAlloc = workerAllocBytes.get();
+    float cpuSecondsUsed = cpuSecondsMain + (workerCpu / 1_000_000_000.0f);
+    float allocMbUsed = allocMbMain + (workerAlloc / (1024.0f * 1024.0f));
+    peakHeapMb = Math.max(peakHeapMb, AutorouteRuntimeMetrics.currentHeapUsageMb());
     phase.durationSeconds = (float) sessionDurationSeconds;
     phase.cpuSeconds = cpuSecondsUsed;
     phase.totalAllocatedGb = allocMbUsed / 1024.0f;
@@ -571,12 +593,18 @@ public final class BatchOptimizer extends NamedAlgorithm {
         this.isTimedOut
             ? "completed with timeout:"
             : (this.thread.isStopRequested() ? "interrupted:" : "completed:");
+    String cpuSummary =
+        AutorouteRuntimeMetrics.formatOptionalMetric(
+            (!cpuSupported && workerCpu == 0L) ? -1f : cpuSecondsUsed, "%.2f");
+    String allocSummary =
+        AutorouteRuntimeMetrics.formatOptionalMetric(
+            (!allocSupported && workerAlloc == 0L) ? -1f : allocMbUsed / 1024.0f, "%.2f");
     job.logInfo(
         String.format(
             Locale.US,
             "Optimization stage %s. Baseline router score: %.2f, baseline optimizer score: %.2f, "
                 + "final router score: %.2f, final optimizer score: %.2f, completed in %.2f "
-                + "seconds, using %.2f total CPU seconds, %.2f GB total allocated, and %.1f MB "
+                + "seconds, using %s total CPU seconds, %s GB total allocated, and %.1f MB "
                 + "peak heap usage.",
             completionStatus,
             initialRouterScore,
@@ -584,9 +612,106 @@ public final class BatchOptimizer extends NamedAlgorithm {
             finalRouterScore,
             finalOptimizerScore,
             sessionDurationSeconds,
-            cpuSecondsUsed,
-            allocMbUsed / 1024.0f,
+            cpuSummary,
+            allocSummary,
             peakHeapMb));
+  }
+
+  /** Whether the optimizer ends with the via nudge pass: {@code optimizer.via_nudge_enabled}. */
+  static boolean viaNudgeEnabled(OptimizerSettings optimizerSettings) {
+    return optimizerSettings != null && Boolean.TRUE.equals(optimizerSettings.viaNudgeEnabled);
+  }
+
+  /**
+   * After the last pass, moves vias where that shortens or straightens the traces of the board as a
+   * whole. Not done on a job that was stopped or timed out: the pass has no partial result worth
+   * more than the board it started from.
+   */
+  private void nudgeVias() {
+    if (!viaNudgeEnabled(job.routerSettings.optimizer)
+        || this.isTimedOut
+        || this.thread.isStopRequested()) {
+      return;
+    }
+    long startNanos = System.nanoTime();
+    float cpuStart = AutorouteRuntimeMetrics.currentThreadCpuSeconds();
+    ViaNudger.Result result =
+        ViaNudger.run(this.board, job.routerSettings.tracePullTightAccuracy, this.thread);
+    double toMm = this.board.communication.getResolution(Unit.MM);
+    job.logInfo(
+        String.format(
+            Locale.US,
+            "Via nudge: %d of %d tried moves kept in %d passes, trace length %.2f -> %.2f mm, "
+                + "bends %d -> %d, vias %d -> %d, incomplete connections %d -> %d, "
+                + "clearance violations %d -> %d, in %.2f seconds using %.2f CPU seconds.",
+            result.acceptedMoves(),
+            result.triedMoves(),
+            result.passes(),
+            result.lengthBefore() / toMm,
+            result.lengthAfter() / toMm,
+            result.bendsBefore(),
+            result.bendsAfter(),
+            result.viasBefore(),
+            result.viasAfter(),
+            result.incompleteBefore(),
+            result.incompleteAfter(),
+            result.violationsBefore(),
+            result.violationsAfter(),
+            (System.nanoTime() - startNanos) / 1e9,
+            AutorouteRuntimeMetrics.currentThreadCpuSeconds() - cpuStart));
+    if (result.acceptedMoves() > 0) {
+      this.fireBoardUpdatedEvent(new BoardStatistics(this.board), null, this.board);
+    }
+  }
+
+  /** Whether the optimizer ends with the step slide pass: {@code optimizer.step_slide_enabled}. */
+  static boolean stepSlideEnabled(OptimizerSettings optimizerSettings) {
+    return optimizerSettings == null || !Boolean.FALSE.equals(optimizerSettings.stepSlideEnabled);
+  }
+
+  /**
+   * Slides the steps of the traces, with shoving, where that shortens or straightens the traces of
+   * the board as a whole (issue #1161). Not done on a job that was stopped or timed out: the pass
+   * has no partial result worth more than the board it started from. Returns whether the board
+   * changed.
+   */
+  private boolean slideSteps() {
+    if (!stepSlideEnabled(job.routerSettings.optimizer)
+        || this.isTimedOut
+        || this.thread.isStopRequested()) {
+      return false;
+    }
+    long startNanos = System.nanoTime();
+    float cpuStart = AutorouteRuntimeMetrics.currentThreadCpuSeconds();
+    StepSlider.Result result =
+        StepSlider.run(this.board, job.routerSettings.tracePullTightAccuracy, this.thread);
+    double toMm = this.board.communication.getResolution(Unit.MM);
+    job.logInfo(
+        String.format(
+            Locale.US,
+            "Step slide: %d of %d tried moves kept in %d passes, trace length %.2f -> %.2f mm, "
+                + "bends %d -> %d, vias %d -> %d, incomplete connections %d -> %d, "
+                + "clearance violations %d -> %d, in %.2f seconds using %.2f CPU seconds.",
+            result.acceptedMoves(),
+            result.triedMoves(),
+            result.passes(),
+            result.lengthBefore() / toMm,
+            result.lengthAfter() / toMm,
+            result.bendsBefore(),
+            result.bendsAfter(),
+            result.viasBefore(),
+            result.viasAfter(),
+            result.incompleteBefore(),
+            result.incompleteAfter(),
+            result.violationsBefore(),
+            result.violationsAfter(),
+            (System.nanoTime() - startNanos) / 1e9,
+            AutorouteRuntimeMetrics.currentThreadCpuSeconds() - cpuStart));
+    if (result.acceptedMoves() == 0) {
+      return false;
+    }
+    this.fireBoardUpdatedEvent(new BoardStatistics(this.board), null, this.board);
+    return true;
   }
 
   /**
@@ -789,16 +914,20 @@ public final class BatchOptimizer extends NamedAlgorithm {
     boolean stoppedOrTimedOut = false;
     boolean earlyStopDueToFailures = false;
     int consecutiveFailures = 0;
+    OptimizerPatience patience =
+        (this.settings.optimizer != null && this.settings.optimizer.patience != null)
+            ? this.settings.optimizer.patience
+            : OptimizerPatience.BALANCED;
     int maxConsecutiveFailures =
         passNo == 1
             ? (this.settings.optimizer != null
                     && this.settings.optimizer.maxConsecutiveFailuresPass1 != null
                 ? this.settings.optimizer.maxConsecutiveFailuresPass1
-                : 12)
+                : patience.getDefaultMaxConsecutiveFailuresPass1())
             : (this.settings.optimizer != null
                     && this.settings.optimizer.maxConsecutiveFailures != null
                 ? this.settings.optimizer.maxConsecutiveFailures
-                : 50);
+                : patience.getDefaultMaxConsecutiveFailures());
 
     // The baseline board does not change during the pass: the winner replaces it at the end.
     BoardStatistics.OptimizerMetrics baselineMetrics =
@@ -830,18 +959,10 @@ public final class BatchOptimizer extends NamedAlgorithm {
             && nextCandidate < candidateItemIds.size()) {
           FutureTask<CandidateResult> task =
               new FutureTask<>(
-                  new OptimizeCandidateTask(
-                      job,
-                      this.board,
+                  createCandidateTask(
                       candidateItemIds.get(nextCandidate++),
-                      this.minCumulativeTraceLength,
                       withPreferredDirections,
-                      this.useIncreasedRipupCosts,
-                      this.thread,
-                      this.deadlineMs,
-                      this.workerBoardStates,
-                      baselineMetrics,
-                      false)) {
+                      baselineMetrics)) {
                 @Override
                 protected void done() {
                   completions.release();
@@ -885,7 +1006,7 @@ public final class BatchOptimizer extends NamedAlgorithm {
               }
             } else {
               consecutiveFailures++;
-              if (consecutiveFailures >= maxConsecutiveFailures) {
+              if (maxConsecutiveFailures > 0 && consecutiveFailures >= maxConsecutiveFailures) {
                 job.logInfo(
                     String.format(
                         Locale.US,
@@ -1161,7 +1282,49 @@ public final class BatchOptimizer extends NamedAlgorithm {
     return replay;
   }
 
-  private static final class CandidateResult {
+  /** Functional factory for creating candidate evaluation tasks. */
+  @FunctionalInterface
+  public interface CandidateTaskFactory {
+    Callable<CandidateResult> create(
+        int itemId,
+        boolean withPreferredDirections,
+        BoardStatistics.OptimizerMetrics baselineMetrics);
+  }
+
+  /** Overrides the candidate evaluation task factory (intended for deterministic testing). */
+  public void setCandidateTaskFactory(CandidateTaskFactory candidateTaskFactory) {
+    this.candidateTaskFactory = candidateTaskFactory;
+  }
+
+  /** Creates the candidate evaluation task for a single board item. */
+  private Callable<CandidateResult> createCandidateTask(
+      int itemId,
+      boolean withPreferredDirections,
+      BoardStatistics.OptimizerMetrics baselineMetrics) {
+    if (this.candidateTaskFactory != null) {
+      return this.candidateTaskFactory.create(itemId, withPreferredDirections, baselineMetrics);
+    }
+    return new OptimizeCandidateTask(
+        job,
+        this.board,
+        itemId,
+        this.minCumulativeTraceLength,
+        withPreferredDirections,
+        this.useIncreasedRipupCosts,
+        this.thread,
+        this.deadlineMs,
+        this.workerBoardStates,
+        baselineMetrics,
+        false);
+  }
+
+  /** Creates a non-improving candidate result for controlled testing of failure-cap behavior. */
+  public static CandidateResult unimprovedCandidate(int itemId) {
+    return new CandidateResult(new ItemRouteResult(itemId), null, null, 0, 0);
+  }
+
+  /** Result of evaluating a single candidate item. */
+  public static final class CandidateResult {
     final ItemRouteResult result;
     final RoutingBoard board;
     final FloatPoint itemPosition;
@@ -1291,15 +1454,8 @@ public final class BatchOptimizer extends NamedAlgorithm {
         return new CandidateResult(new ItemRouteResult(itemId), null, null, 0, 0);
       }
 
-      long cpuStart = -1;
-      long allocStart = -1;
-      ThreadMXBean mxBean = null;
-      try {
-        mxBean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-        cpuStart = mxBean.getThreadCpuTime(Thread.currentThread().threadId());
-        allocStart = mxBean.getThreadAllocatedBytes(Thread.currentThread().threadId());
-      } catch (Throwable ignored) {
-      }
+      long cpuStart = AutorouteRuntimeMetrics.currentThreadCpuNanos();
+      long allocStart = AutorouteRuntimeMetrics.currentThreadAllocatedBytes();
 
       WorkerBoardState workerBoardState = workerBoardStates.get();
       RoutingBoard workerBoard = workerBoardState.acquire(baselineBoard);
@@ -1335,18 +1491,17 @@ public final class BatchOptimizer extends NamedAlgorithm {
                 baselineMetrics);
 
         long cpuUsed = 0;
+        if (cpuStart >= 0) {
+          long cpuEnd = AutorouteRuntimeMetrics.currentThreadCpuNanos();
+          if (cpuEnd >= cpuStart) {
+            cpuUsed = cpuEnd - cpuStart;
+          }
+        }
         long allocUsed = 0;
-        if (mxBean != null) {
-          try {
-            long cpuEnd = mxBean.getThreadCpuTime(Thread.currentThread().threadId());
-            if (cpuStart >= 0 && cpuEnd >= cpuStart) {
-              cpuUsed = cpuEnd - cpuStart;
-            }
-            long allocEnd = mxBean.getThreadAllocatedBytes(Thread.currentThread().threadId());
-            if (allocStart >= 0 && allocEnd >= allocStart) {
-              allocUsed = allocEnd - allocStart;
-            }
-          } catch (Throwable ignored) {
+        if (allocStart >= 0) {
+          long allocEnd = AutorouteRuntimeMetrics.currentThreadAllocatedBytes();
+          if (allocEnd >= allocStart) {
+            allocUsed = allocEnd - allocStart;
           }
         }
 

@@ -9,7 +9,9 @@ import app.freerouting.io.FileFormat;
 import app.freerouting.logger.FRLogger;
 import app.freerouting.management.sessions.SessionManager;
 import app.freerouting.settings.GlobalSettings;
+import app.freerouting.settings.SettingsMerger;
 import app.freerouting.settings.sources.DsnFileSettings;
+import app.freerouting.settings.sources.KiCadProjectSettings;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -93,6 +95,20 @@ public final class CliRunner {
     // that fails the KiCad DRC.
     if (!routingJob.loadKiCadDesignRules(globalSettings.initialKiCadDesignRulesFile)) {
       return false;
+    }
+    // Without the minimum track width of the .kicad_pro, the router may neck traces down below it.
+    if (!addKiCadProjectSettings(
+        routingJob, globalSettings.initialKiCadProjectFile, settingsMerger)) {
+      return false;
+    }
+    // Without the fill settings of the zones of the .kicad_pcb, a plane that KiCad refills in
+    // several pieces counts as one.
+    if (!routingJob.loadKiCadBoardZones(globalSettings.initialKiCadBoardFile)) {
+      return false;
+    }
+    // A board of KiCad 5 has no .kicad_pro: its minimum track width is in the .kicad_pcb.
+    if (globalSettings.initialKiCadProjectFile == null && routingJob.kicadProject != null) {
+      settingsMerger.addOrReplaceSources(new KiCadProjectSettings(routingJob.kicadProject));
     }
     if (!routingJob.loadKiCadBoardInfo(globalSettings.initialKiCadBoardInfoFile)) {
       return false;
@@ -205,6 +221,22 @@ public final class CliRunner {
 
     globalSettings.cliExitCode = cliExitCode;
     return cliExitCode == 0;
+  }
+
+  /**
+   * Reads the .kicad_pro given with the design, if any, and adds its settings to the merger.
+   *
+   * @return false if the file cannot be read
+   */
+  static boolean addKiCadProjectSettings(
+      RoutingJob routingJob, String kicadProjectFile, SettingsMerger settingsMerger) {
+    if (!routingJob.loadKiCadProject(kicadProjectFile)) {
+      return false;
+    }
+    if (routingJob.kicadProject != null) {
+      settingsMerger.addOrReplaceSources(new KiCadProjectSettings(routingJob.kicadProject));
+    }
+    return true;
   }
 
   /** Returns whether the CLI should stop waiting for routing updates. */

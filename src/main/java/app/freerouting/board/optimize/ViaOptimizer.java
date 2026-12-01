@@ -36,6 +36,22 @@ public final class ViaOptimizer {
       ExpansionCostFactor[] traceCosts,
       int tracePullTightAccuracy,
       int maxRecursionDepth) {
+    return optViaLocation(
+        board, via, traceCosts, tracePullTightAccuracy, maxRecursionDepth, new ViaMoveHistory());
+  }
+
+  /**
+   * Same as {@link #optViaLocation(RoutingBoard, Via, ExpansionCostFactor[], int, int)}, within one
+   * fixpoint loop of the caller: {@code history} holds the locations the vias have taken in that
+   * loop, and a via between two traces that is proven to cycle is not moved back again.
+   */
+  static boolean optViaLocation(
+      RoutingBoard board,
+      Via via,
+      ExpansionCostFactor[] traceCosts,
+      int tracePullTightAccuracy,
+      int maxRecursionDepth,
+      ViaMoveHistory history) {
     if (via.isShoveFixed()) {
       return false;
     }
@@ -54,7 +70,7 @@ public final class ViaOptimizer {
       Iterator<Item> it = contacts.iterator();
       Item currentItem = it.next();
       if (currentItem.isShoveFixed() || !(currentItem instanceof PolylineTrace)) {
-        if (currentItem instanceof ConductionArea) {
+        if (currentItem instanceof ConductionArea area && !area.isFractured()) {
           isPlaneOrFanoutVia = true;
         } else {
           return false;
@@ -64,7 +80,7 @@ public final class ViaOptimizer {
       }
       currentItem = it.next();
       if (currentItem.isShoveFixed() || !(currentItem instanceof PolylineTrace)) {
-        if (currentItem instanceof ConductionArea) {
+        if (currentItem instanceof ConductionArea area && !area.isFractured()) {
           isPlaneOrFanoutVia = true;
         } else {
           return false;
@@ -132,11 +148,16 @@ public final class ViaOptimizer {
     if (newLocation == null || newLocation.equals(viaCenter)) {
       return false;
     }
+    if (!history.allowsMove(via, viaCenter, newLocation, tracePullTightAccuracy)) {
+      // The via has already come back twice: it cycles, leave it where it is.
+      return false;
+    }
     Vector delta = newLocation.differenceBy(viaCenter);
     if (!DrillItemMover.insert(via, delta, 9, 9, null, board)) {
       FRLogger.warn("OptViaAlgo.opt_via_location: move via failed");
       return false;
     }
+    history.recordMove(via, viaCenter, newLocation, tracePullTightAccuracy);
     ItemSelectionFilter filter =
         new ItemSelectionFilter(ItemSelectionFilter.SelectableChoices.TRACES);
     Collection<Item> pickedItems = board.pickItems(newLocation, firstTrace.getLayer(), filter);
@@ -151,7 +172,12 @@ public final class ViaOptimizer {
     pickedItems = board.pickItems(newLocation, firstTrace.getLayer(), filter);
     for (Item currentItem : pickedItems) {
       optViaLocation(
-          board, (Via) currentItem, traceCosts, tracePullTightAccuracy, maxRecursionDepth - 1);
+          board,
+          (Via) currentItem,
+          traceCosts,
+          tracePullTightAccuracy,
+          maxRecursionDepth - 1,
+          history);
       break;
     }
     return true;
@@ -171,7 +197,7 @@ public final class ViaOptimizer {
     ConductionArea contactPlane = null;
     PolylineTrace contactTrace = null;
     for (Item currentContact : contactList) {
-      if (currentContact instanceof ConductionArea area) {
+      if (currentContact instanceof ConductionArea area && !area.isFractured()) {
         if (contactPlane != null) {
           return false;
         }
@@ -258,7 +284,7 @@ public final class ViaOptimizer {
         }
       }
     }
-    if (newViaLocation == null) {
+    if (newViaLocation == null || newViaLocation.equals(viaCenter)) {
       return false;
     }
     if (contactPlane != null) {
@@ -334,6 +360,11 @@ public final class ViaOptimizer {
       newFloatToLocation = floatFromLocation.changeLength(floatToLocation, okLength);
     }
     Point newToLocation = newFloatToLocation.round();
+    if (newToLocation.equals(fromLocation)) {
+      // okLength is shorter than half a board unit: the via is already as far as it can go. A
+      // zero move would be reported as a change and make the caller's fixpoint loop run again.
+      return null;
+    }
     Vector delta = newToLocation.differenceBy(fromLocation);
     boolean checkOk = DrillItemMover.check(via, delta, 0, 0, null, board, null);
 

@@ -13441,5 +13441,79 @@
   
   
   
-
+  (zone (net 16) (net_name GND) (layer Front) (tstamp 54F3D134) (hatch edge 0.508)
+    (connect_pads yes (clearance 0.2032))
+    (min_thickness 0.3048)
+    (fill (arc_segments 16) (thermal_gap 0.508) (thermal_bridge_width 0.508))
+    (polygon
+      (pts
+        (xy 121.285 75.565) (xy 26.035 75.565) (xy 26.035 26.035) (xy 99.06 26.035) (xy 99.06 44.45)
+        (xy 121.285 44.45)
+      )
+    )
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+  )
+  (zone (net 16) (net_name GND) (layer Back) (tstamp 54D4EDCB) (hatch edge 0.508)
+    (connect_pads yes (clearance 0.2032))
+    (min_thickness 0.3048)
+    (fill (arc_segments 16) (thermal_gap 0.508) (thermal_bridge_width 0.508))
+    (polygon
+      (pts
+        (xy 26.035 26.035) (xy 26.035 75.565) (xy 121.285 75.565) (xy 121.285 26.035)
+      )
+    )
+    
+  )
+  (zone (net 16) (net_name GND) (layer Front) (tstamp 54F35605) (hatch edge 0.508)
+    (connect_pads yes (clearance 0.4064))
+    (min_thickness 0.3048)
+    (fill (arc_segments 16) (thermal_gap 0.508) (thermal_bridge_width 0.508))
+    (polygon
+      (pts
+        (xy 99.695 26.035) (xy 99.695 43.815) (xy 121.285 43.815) (xy 121.285 26.035)
+      )
+    )
+    
+    
+    
+    
+    
+    
+    
+    
+    
+  )
 )

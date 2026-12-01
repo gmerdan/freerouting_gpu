@@ -1723,5 +1723,16 @@
   
   
   
-
+  (zone (net 2) (net_name Earth) (layer B.Cu) (tstamp 57E24528) (hatch edge 0.508)
+    (connect_pads (clearance 1))
+    (min_thickness 0.254)
+    (fill yes (arc_segments 16) (thermal_gap 0.508) (thermal_bridge_width 0.508))
+    (polygon
+      (pts
+        (xy 124.46 64.643) (xy 124.46 151.511) (xy 220.98 151.511) (xy 220.98 64.389) (xy 124.714 64.389)
+        (xy 124.714 64.643)
+      )
+    )
+    
+  )
 )

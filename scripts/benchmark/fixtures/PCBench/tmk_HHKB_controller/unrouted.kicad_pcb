@@ -4306,5 +4306,94 @@
   
   
   
-
+  (zone (net 38) (net_name GND) (layer F.Cu) (tstamp 5417C762) (hatch edge 0.508)
+    (connect_pads (clearance 0.254))
+    (min_thickness 0.254)
+    (fill yes (arc_segments 32) (thermal_gap 0.254) (thermal_bridge_width 0.4))
+    (polygon
+      (pts
+        (xy 218.4 116.85) (xy 76.9 116.8) (xy 76.9 80.8) (xy 218.4 80.8)
+      )
+    )
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+  )
+  (zone (net 38) (net_name GND) (layer B.Cu) (tstamp 5417A942) (hatch edge 0.508)
+    (connect_pads (clearance 0.254))
+    (min_thickness 0.254)
+    (fill yes (arc_segments 32) (thermal_gap 0.254) (thermal_bridge_width 0.4))
+    (polygon
+      (pts
+        (xy 218.4 116.85) (xy 76.9 116.8) (xy 76.9 80.8) (xy 218.4 80.8)
+      )
+    )
+    
+    
+  )
+  (zone (net 0) (net_name "") (layer F.Cu) (tstamp 5598D4FE) (hatch edge 0.508)
+    (connect_pads (clearance 0.3))
+    (min_thickness 0.2)
+    (keepout (tracks not_allowed) (vias not_allowed) (copperpour not_allowed))
+    (fill (arc_segments 16) (thermal_gap 0.508) (thermal_bridge_width 0.508))
+    (polygon
+      (pts
+        (xy 93.7 84.725) (xy 92.375 86) (xy 92.525 86.425) (xy 92.775 86.675) (xy 93.025 86.825)
+        (xy 93.325 86.9) (xy 93.8 86.85) (xy 94.1 86.7) (xy 94.35 86.45) (xy 94.45 86.25)
+        (xy 94.55 85.95) (xy 94.55 85.6) (xy 94.45 85.3) (xy 94.3 85.1) (xy 94.05 84.875)
+      )
+    )
+  )
+  (zone (net 0) (net_name "") (layer F.Cu) (tstamp 59087D52) (hatch edge 0.508)
+    (connect_pads (clearance 0.3))
+    (min_thickness 0.2)
+    (keepout (tracks not_allowed) (vias not_allowed) (copperpour not_allowed))
+    (fill (arc_segments 16) (thermal_gap 0.5) (thermal_bridge_width 0.5))
+    (polygon
+      (pts
+        (xy 219 111.05) (xy 209.15 111.05) (xy 209.15 94.75) (xy 219 94.75)
+      )
+    )
+  )
+  (zone (net 0) (net_name "") (layer B.Cu) (tstamp 5908868E) (hatch edge 0.508)
+    (connect_pads (clearance 0.3))
+    (min_thickness 0.2)
+    (keepout (tracks not_allowed) (vias not_allowed) (copperpour not_allowed))
+    (fill (arc_segments 16) (thermal_gap 0.5) (thermal_bridge_width 0.5))
+    (polygon
+      (pts
+        (xy 219 111.05) (xy 209.15 111.05) (xy 209.15 94.75) (xy 219 94.75)
+      )
+    )
+  )
+  (zone (net 0) (net_name "") (layer F.Cu) (tstamp 59088692) (hatch edge 0.508)
+    (connect_pads (clearance 0.254))
+    (min_thickness 0.254)
+    (keepout (tracks not_allowed) (vias not_allowed) (copperpour not_allowed))
+    (fill (arc_segments 16) (thermal_gap 0.254) (thermal_bridge_width 0.4))
+    (polygon
+      (pts
+        (xy 76.7 80.6) (xy 76.7 89) (xy 85.1 89) (xy 85.1 80.6)
+      )
+    )
+  )
+  (zone (net 0) (net_name "") (layer B.Cu) (tstamp 59088695) (hatch edge 0.508)
+    (connect_pads (clearance 0.254))
+    (min_thickness 0.254)
+    (keepout (tracks not_allowed) (vias not_allowed) (copperpour not_allowed))
+    (fill (arc_segments 16) (thermal_gap 0.254) (thermal_bridge_width 0.4))
+    (polygon
+      (pts
+        (xy 76.7 80.6) (xy 76.7 89) (xy 85.1 89) (xy 85.1 80.6)
+      )
+    )
+  )
 )

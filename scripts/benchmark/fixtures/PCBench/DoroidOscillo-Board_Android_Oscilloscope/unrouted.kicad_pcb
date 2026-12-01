@@ -5623,5 +5623,15 @@
   
   
   
-
+  (zone (net 1) (net_name GND) (layer In2_GND.Cu) (tstamp 577BA795) (hatch edge 0.508)
+    (connect_pads (clearance 0.3))
+    (min_thickness 0.2)
+    (fill yes (arc_segments 16) (thermal_gap 0.3) (thermal_bridge_width 0.3))
+    (polygon
+      (pts
+        (xy 170 143) (xy 100 143) (xy 100 100) (xy 170 100) (xy 170 143)
+      )
+    )
+    
+  )
 )

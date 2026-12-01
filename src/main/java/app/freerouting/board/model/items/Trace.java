@@ -352,7 +352,20 @@ public abstract class Trace extends Item implements Connectable, Serializable {
     if (board != null && board.pourEndsByFill()) {
       return !isEndConnected(true) || !isEndConnected(false);
     }
-    return getStartContacts().isEmpty() || getEndContacts().isEmpty();
+    return !hasContactAt(true) || !hasContactAt(false);
+  }
+
+  /**
+   * Whether the first or last corner touches something. A plane under the end counts only if the
+   * end touches its fill: an end left in the clearance band of foreign copper dangles.
+   */
+  private boolean hasContactAt(boolean first) {
+    for (Item contact : first ? getStartContacts() : getEndContacts()) {
+      if (!(contact instanceof ConductionArea area) || area.touchesEndOf(this, first)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -482,6 +495,7 @@ public abstract class Trace extends Item implements Connectable, Serializable {
     Set<Item> startContacts = this.getStartContacts();
     Set<Item> endContacts = this.getEndContacts();
     for (Item contact : startContacts) {
+      // a pour under both ends joins them only if its fill does (an island common to both ends)
       if (endContacts.contains(contact)
           && (!(contact instanceof ConductionArea pour) || pour.joinsEnds(this))) {
         return true;

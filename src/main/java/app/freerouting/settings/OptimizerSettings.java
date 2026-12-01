@@ -33,6 +33,10 @@ public class OptimizerSettings implements Serializable, Cloneable {
   @SerializedName("max_threads")
   public Integer maxThreads;
 
+  /** Post-routing optimizer patience preset profile (BALANCED, PATIENT, or EXHAUSTIVE). */
+  @SerializedName("patience")
+  public OptimizerPatience patience;
+
   /**
    * Relative pass-improvement threshold expressed directly as a percentage (e.g., 2.5 = 2.5% of the
    * incumbent optimizer score). {@code BatchOptimizer} stops when the relative percentage
@@ -74,6 +78,24 @@ public class OptimizerSettings implements Serializable, Cloneable {
    */
   @SerializedName("keep_increased_ripup_costs")
   public Boolean keepIncreasedRipupCosts;
+
+  /**
+   * Whether the optimizer ends with a pass that moves vias, with shoving, wherever that makes the
+   * board as a whole better: no more vias, incomplete connections, clearance violations, trace
+   * length or bends, and less trace length or fewer bends. It removes the short detours that
+   * foreign traces make around a via.
+   */
+  @SerializedName("via_nudge_enabled")
+  public Boolean viaNudgeEnabled;
+
+  /**
+   * Whether the optimizer ends with a pass that slides the steps of the traces along them, with
+   * shoving, wherever that makes the board as a whole better: no more vias, incomplete connections,
+   * clearance violations, trace length or bends, and less trace length or fewer bends. It
+   * straightens the staircases that bundles of traces get when they are routed at the clearance.
+   */
+  @SerializedName("step_slide_enabled")
+  public Boolean stepSlideEnabled;
 
   /**
    * A cost discount factor applied when ripping up trace items (as opposed to vias). Typically less

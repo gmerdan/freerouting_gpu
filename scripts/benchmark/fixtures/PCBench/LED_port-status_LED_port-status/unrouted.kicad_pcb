@@ -1422,5 +1422,26 @@
   
   
   
-
+  (zone (net 1) (net_name "Net-(D1-Pad1)") (layer Back) (tstamp 5120E127) (hatch edge 0.508)
+    (connect_pads (clearance 0.2))
+    (min_thickness 0.2)
+    (fill yes (arc_segments 32) (thermal_gap 0.25) (thermal_bridge_width 0.499999) (smoothing fillet) (radius 0.5))
+    (polygon
+      (pts
+        (xy 79.6 80.75) (xy 103.2 80.75) (xy 103.2 93.1) (xy 79.6 93.1)
+      )
+    )
+    
+  )
+  (zone (net 1) (net_name "Net-(D1-Pad1)") (layer Front) (tstamp 5120E0D2) (hatch edge 0.508)
+    (connect_pads (clearance 0.2))
+    (min_thickness 0.2)
+    (fill yes (arc_segments 32) (thermal_gap 0.25) (thermal_bridge_width 0.499999) (smoothing fillet) (radius 0.5))
+    (polygon
+      (pts
+        (xy 79.6 80.75) (xy 103.2 80.75) (xy 103.2 93.1) (xy 79.6 93.1)
+      )
+    )
+    
+  )
 )

@@ -3,7 +3,7 @@
     (string_quote ")
     (space_in_quoted_tokens on)
     (host_cad "KiCad's Pcbnew")
-    (host_version "10.0.2")
+    (host_version "10.0.8-10.0.8~ubuntu24.04.1")
   )
   (resolution um 10)
   (unit um)
@@ -56,6 +56,10 @@
             112429 -69451.2  113257 -69262.3  114092 -69112.7  114934 -69002.8
             115780 -68932.7  116628 -68902.6  117476 -68912.7)
     )
+    (plane GND (polygon F.Cu 0  98552 -68580  135128 -68580  135128 -105156  98552 -105156
+            98552 -68580))
+    (plane GND (polygon B.Cu 0  98552 -68580  135128 -68580  135128 -105156  98552 -105156
+            98552 -68580))
     (via "Via[0-1]_800:400_um")
     (rule
       (width 250)

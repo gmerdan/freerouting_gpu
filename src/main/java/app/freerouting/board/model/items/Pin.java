@@ -8,6 +8,7 @@ import app.freerouting.board.model.structure.FixedState;
 import app.freerouting.board.searchtree.SearchTreeObject;
 import app.freerouting.core.library.LogicalPart;
 import app.freerouting.core.library.Package;
+import app.freerouting.core.library.PadOval;
 import app.freerouting.core.library.Padstack;
 import app.freerouting.geometry.planar.ConvexShape;
 import app.freerouting.geometry.planar.Direction;
@@ -52,6 +53,11 @@ public class Pin extends DrillItem implements Serializable {
    * stacked or connected across nets.
    */
   private int netTieClusterId = 0;
+
+  /**
+   * How the host CAD system connects this pad to the fill of a plane of its net; null if unknown.
+   */
+  private PadPlaneConnection planeConnection;
 
   /** The pin, this pin was changed to by swapping or this pin, if no pin swap occurred. */
   private Pin changedTo = this;
@@ -145,6 +151,7 @@ public class Pin extends DrillItem implements Serializable {
             getFixedState(),
             board);
     copiedPin.netTieClusterId = this.netTieClusterId;
+    copiedPin.planeConnection = this.planeConnection;
     return copiedPin;
   }
 
@@ -153,6 +160,22 @@ public class Pin extends DrillItem implements Serializable {
   public void assignComponentId(int id) {
     super.assignComponentId(id);
     setCenter(null);
+  }
+
+  /**
+   * How the host CAD system connects this pad to the fill of a plane of its net, or null if the
+   * design did not say it.
+   */
+  public PadPlaneConnection getPlaneConnection() {
+    return this.planeConnection;
+  }
+
+  /**
+   * Sets how the host CAD system connects this pad to the fill of a plane of its net. It only
+   * changes on which island of a fractured plane the pad counts.
+   */
+  public void setPlaneConnection(PadPlaneConnection planeConnection) {
+    this.planeConnection = planeConnection;
   }
 
   /** Return the name of this pin in the package of this component. */
@@ -258,6 +281,34 @@ public class Pin extends DrillItem implements Serializable {
     return component
         .placementTransform(board.components.getFlipStyleRotateFirst())
         .shape(padstackShape, packagePin.getExactRelativeLocation(), packagePin.rotationInDegree);
+  }
+
+  /**
+   * The exact copper of the round or oval pad behind the shape with index {@code index}, placed on
+   * the board as {@link #transformToBoard} places that shape; null when the pad there is not one.
+   */
+  public PadOval getPlacedOval(int index) {
+    Padstack padstack = getPadstack();
+    if (padstack == null || index < 0 || index >= padstack.toLayer() - padstack.fromLayer() + 1) {
+      return null;
+    }
+    PadOval oval = padstack.getOval(getPadstackLayer(index));
+    if (oval == null) {
+      return null;
+    }
+    Component component = board.components.get(this.getComponentId());
+    Package libPackage = component != null ? component.getPackage() : null;
+    Package.Pin packagePin = libPackage != null ? libPackage.getPin(this.getPinIndex()) : null;
+    if (packagePin == null) {
+      return null;
+    }
+    PlacementTransform placement =
+        component.placementTransform(board.components.getFlipStyleRotateFirst());
+    FloatPoint offset = packagePin.getExactRelativeLocation();
+    return new PadOval(
+        placement.padPoint(oval.start(), offset, packagePin.rotationInDegree),
+        placement.padPoint(oval.end(), offset, packagePin.rotationInDegree),
+        oval.radius());
   }
 
   /** Returns the layer of the padstack shape corresponding to the shape with index index. */
@@ -639,11 +690,12 @@ public class Pin extends DrillItem implements Serializable {
    * app.freerouting.rules.BoardRules#getMinAllowedTraceHalfWidth()}).
    */
   public int getTraceNeckdownHalfwidth(int layer) {
-    int result = (int) Math.max(0.5 * this.getMinWidth(layer) - 1, 1);
-    if (this.board != null && this.board.rules != null) {
-      result = Math.max(result, this.board.rules.getMinAllowedTraceHalfWidth());
-    }
-    return result;
+    double result = Math.max(0.5 * this.getMinWidth(layer) - 1, 1);
+    int minAllowed =
+        (this.board != null && this.board.rules != null)
+            ? this.board.rules.getMinAllowedTraceHalfWidth()
+            : 0;
+    return Math.max((int) result, minAllowed);
   }
 
   /** Returns the largest width of the pin shape on layer layer. */
