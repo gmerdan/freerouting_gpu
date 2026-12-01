@@ -88,6 +88,10 @@ even by replacing a fixture file, and there is no option to route an arbitrary f
      clearance, hole clearance, hole-to-hole) to every configuration.
   4. Give `fork-gpu` the `.kicad_board.json` (zone fill settings, courtyards) and the minimum track
      width as well, which only this fork reads.
+  5. With `--upstream-kicad`, give `upstream` the saved board's `.kicad_pcb` and `.kicad_pro` as
+     well. Since v2.6.0 upstream reads from them the zone clearances, minimum widths and thermal
+     reliefs and the project's minimum track width. A resumed run, or one started with `--like`,
+     keeps the setting.
 
   Each board's time budget is at least 30 minutes, as pours make boards much harder than their
   reference time, which was measured without them.
@@ -155,8 +159,9 @@ report records the load at start, and `--require-quiet` refuses to start on a bu
 
 Each run keeps, in `runs/<tag>/<board>/<configuration>/rep<n>/`:
 
-- the input it was given (`input.dsn`, and `input.kicad_board.json` for `fork-gpu`), so the run can
-  be repeated after the derived inputs change;
+- the input it was given (`input.dsn`, `input.kicad_board.json` for `fork-gpu`, and
+  `input.kicad_pro` and `input.kicad_pcb` for `upstream` with `--upstream-kicad`), so the run can be
+  repeated after the derived inputs change;
 - the result: `routed.ses`, and `kicad/routed.kicad_pcb`, the session imported into the KiCad board
   with its zones filled, which opens in KiCad as routed;
 - the judges' findings (`kicad/drc.json`, `referee.json`), the result manifest and the logs;

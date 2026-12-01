@@ -625,6 +625,10 @@ def run_one(board: Board, config: str, rep: int, ctx: dict) -> dict:
     if spec["gpu"] and board.board_info is not None:  # this fork's KiCad board information
         inputs.append(str(board.board_info))
         extra += board.fork_flags
+    if spec["jar"] == "upstream" and ctx.get("upstream_kicad") and board.kicad_pcb is not None:
+        # the project's rules and the board's zones, which upstream reads itself since v2.6.0
+        project = board.kicad_pcb.with_suffix(".kicad_pro")
+        inputs += [str(f) for f in (project, board.kicad_pcb) if f.exists()]
     cmd = [ctx["java"], f"-Xmx{ctx['xmx']}", "-XX:+ExitOnOutOfMemoryError", *spec.get("jvm", []), "-jar", jar["jar"],
            "-de", *inputs, "-do", str(ses),
            "--gui.enabled=false", "--api_server.enabled=false",
@@ -637,9 +641,9 @@ def run_one(board: Board, config: str, rep: int, ctx: dict) -> dict:
             raise SystemExit("fork-gpu needs the frgpu library: build native/frgpu, then `build` again")
         env["FREEROUTING_GPU_LIBRARY"] = jar["gpu_library"]
     (d / "cmd.txt").write_text(" ".join(cmd))
-    for i, source in enumerate(inputs):  # the exact input, kept with the result
-        shutil.copy2(source, d / ("input" + "".join(Path(source).suffixes[-1:] if i == 0 else
-                                                    [".kicad_board.json"])))
+    for source in inputs:  # the exact input, kept with the result
+        suffix = ".kicad_board.json" if source.endswith(".kicad_board.json") else Path(source).suffix
+        shutil.copy2(source, d / f"input{suffix}")
     r = procctl.supervise(cmd, d / "console.log", env, f"{config}/{board.id} rep{rep}", budget + 300, EXIT_GRACE_S,
                           tag=tag, board=board.id, config=config, rep=rep)
     m = {"board": board.id, "set": board.set, "config": config, "rep": rep, "jar": jar["label"],
@@ -672,7 +676,8 @@ def run_one(board: Board, config: str, rep: int, ctx: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- run
-RUN_DEFAULTS = {"set": "quick", "inputs": "published", "reps": 1, "jobs": 1, "xmx": "8g", "budget_cap": 3600}
+RUN_DEFAULTS = {"set": "quick", "inputs": "published", "reps": 1, "jobs": 1, "xmx": "8g", "budget_cap": 3600,
+                "upstream_kicad": False}
 
 
 def run_dir(out: Path, tag: str) -> Path:
@@ -798,10 +803,11 @@ def cmd_run(a) -> None:
                 "configs": configs, "reps": a.reps, "jobs": a.jobs, "xmx": a.xmx, "budget_cap_s": a.budget_cap,
                 "inputs": a.inputs, "left_out": left_out, "like": a.like or None,
                 "fork_gpu_args": FORK_GPU_ARGS, "jars": jars, "referee": not a.no_referee, "kicad": kicad,
-                "machine_at_start": machine, "environment": environment()}
+                "upstream_kicad": bool(a.upstream_kicad), "machine_at_start": machine, "environment": environment()}
     (tag_dir / "run.json").write_text(json.dumps(info, indent=2))
     ctx = {"out": out, "tag": tag, "jars": jars, "java": java_exe(), "xmx": a.xmx, "budget_cap": a.budget_cap,
-           "referee": not a.no_referee, "kicad": kicad, "inputs": a.inputs, "images": not a.no_images}
+           "referee": not a.no_referee, "kicad": kicad, "inputs": a.inputs, "images": not a.no_images,
+           "upstream_kicad": bool(a.upstream_kicad)}
 
     def task(item):
         board, config, rep = item
@@ -1074,7 +1080,10 @@ def write_report(out: Path, tag: str, private_guard: str | None, sources: list[s
                      "removed and the zones refilled (scripts/pcbench/export_with_pours.py), the DSN enriched with "
                      "the rules the export leaves out (scripts/pcbench/enrich_specctra_dsn.py) and the Board Setup "
                      "constraints every version understands as flags; fork-gpu also gets the .kicad_board.json "
-                     "(zone fill settings, courtyards) and the minimum track width, which only this fork reads")
+                     "(zone fill settings, courtyards) and the minimum track width as a flag"
+                     + ("; upstream also gets the board's .kicad_pro and .kicad_pcb (project rules, zones and "
+                        "thermal reliefs, which upstream reads since v2.6.0)" if info.get("upstream_kicad") else
+                        ", which only this fork reads"))
     else:
         lines.append("- Inputs: PCBench DSNs as published (their copper pours were lost in the conversion)")
     if info.get("left_out"):
@@ -1453,6 +1462,9 @@ def main() -> None:
     r.add_argument("--resume", action="store_true", help="continue the run --tag: only the runs without a result")
     r.add_argument("--redo-window", default="", help="with --resume: route again the runs whose routing overlapped "
                                                      "START,END (local times, 2026-11-16T21:25), e.g. a busy machine")
+    r.add_argument("--upstream-kicad", action="store_true", default=None,
+                   help="pours inputs: also give upstream the board's .kicad_pro and .kicad_pcb, which it reads "
+                        "since v2.6.0 (kept by --resume and --like)")
     r.add_argument("--tag", default="")
     r.add_argument("--upstream-jar", default="", help="jar info .json from `build` (default: the latest)")
     r.add_argument("--fork-jar", default="", help="jar info .json from `build` (default: the latest)")
