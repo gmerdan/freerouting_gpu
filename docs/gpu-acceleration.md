@@ -132,9 +132,12 @@ Order: C2 (done), G1 (done), C1 (done), C3, then G2 and G3 as the main GPU routi
   - On the 979 Tier A and B boards, against the same code with the experiment off (both the build
     of `05cc028ba`): starved thermals 1201 → 521 (307 boards lower, 53 higher), complete and clean
     376 → 462, but complete 749 → 738 (17 lost, mostly to one open connection each, 6 gained),
-    KiCad unconnected 2636 → 2701, new routing DRC 2514 → 2488, vias +0.5%. On the 698 boards
-    that finished before another routing job shared the machine, wall time rose by 6% (geometric
-    mean); the later boards' times are not comparable.
+    KiCad unconnected 2636 → 2701, new routing DRC 2180 → 2119 (without shorting items and items
+    in rule areas, whose KiCad count varies between runs; see
+    [upstream-comparison.md](upstream-comparison.md)), vias +0.5%. Wall time rose by 8%
+    (geometric mean over the 978 boards both finished; the boards that first shared the machine
+    with another job were routed again, with byte-identical routes), and one board ran into its
+    30-minute budget (1010 s with the experiment off).
 - **G1 on the GPU (done, `router.gpu_acceleration=true`).** `frgpu_pour_run` executes the same job
   in CUDA. It is bit-identical to the Java reference (unit tests with random jobs, and all 66 pours
   of four real boards), and routing runs with it produce byte-identical routes, so the switch

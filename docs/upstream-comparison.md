@@ -136,6 +136,13 @@ All three get the same input file, JVM options and job timeout.
     right: the copper-to-edge clearance, and the geometry of the board's own via definitions.
     Copper text and pad-specific clearances are also left out of the export, so a board can show
     the same routing violations for every configuration. Compare configurations, not absolute counts.
+  - KiCad's DRC does not always give the same count for the same routed board. Three runs on one
+    board found 14, 22 and 23 shorting items (`shorting_items`); on another, a run found 152 items
+    in a rule area (`items_not_allowed`) where three later runs of the same file found none. Of
+    280 boards routed twice with byte-identical routes, these two types changed on 7 boards and
+    three other types on one board each; unconnected items, starved thermals and isolated copper
+    came out the same on all. A difference in these two types between runs can come from this
+    alone.
   - Complete: no failure and no open connection. Where the board has a KiCad result, KiCad's
     unconnected items decide, since KiCad is the final judge and Freerouting's own count can
     disagree with KiCad's zone fill. Elsewhere Freerouting's unrouted count decides. Clean:

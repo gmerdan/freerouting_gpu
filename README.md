@@ -57,7 +57,7 @@ Totals are over the 978 boards both routed; complete, clean and failed are over 
 **Drawbacks and limits**
 
 - Small boards are slower (0.93x below 10 s), and the fork uses more vias and wire.
-- Starved thermal reliefs remain common: the router does not keep other nets' tracks off a pad's spokes. An experimental option that reserves the spokes (`-Dfreerouting.experiment.thermal_spoke_keepouts=true`, off by default) cut them from 1201 to 521 and raised clean boards from 376 to 462 in a run of the same code, but left 738 boards complete instead of 749.
+- Starved thermal reliefs remain common: the router does not keep other nets' tracks off a pad's spokes. An experimental option that reserves the spokes (`-Dfreerouting.experiment.thermal_spoke_keepouts=true`, off by default) cut them from 1201 to 521 and raised clean boards from 376 to 462 in a run of the same code, but left 738 boards complete instead of 749 and took 8% longer.
 - Upstream's DRC, which does not refill the pours, reports more open connections for the fork than for upstream (4524 against 3719); KiCad, which does, reports half as many for the fork (2634 against 5249).
 - The fork ran with all its options on and also read each board's `.kicad_board.json` (zone fill settings, courtyards) and minimum track width, which upstream cannot read. The results show the fork's whole setup, not the GPU alone. Only KiCad boards were tested.
 
