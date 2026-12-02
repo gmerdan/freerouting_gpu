@@ -241,6 +241,21 @@ Order: C2 (done), G1 (done), C1 (done), C3, then G2 and G3 as the main GPU routi
   (66 of 108 pads whose own tracks did not change) and recovers when it leaves (61 of 89).
   The pour model counts a pad with one spoke as connected, so the router does not steer clear
   of spokes in either run.
+- **Upstream v2.6.0 merged (done, `fc16e82a8`).** The default path behaves as upstream's and the
+  KiCad pour model (`router.plane_model=kicad`) as this fork's; the optimizer's memory budget reads
+  the live heap through `RuntimeTelemetryProvider.liveHeapBytes()`, as upstream keeps
+  `java.lang.management` out of the routing packages. Measured on all 979 public boards with the
+  `fork-gpu` settings (tags stale-after and v260-merged, four jobs): routes changed on 848,
+  boards complete by KiCad 749 to 771 (14 lost, 36 gained), complete and clean by the referee and
+  KiCad 378 to 381, KiCad unconnected 2636 to 2501 (99 boards lower, 53 higher), new KiCad
+  routing violations 2180 to 1808 (without shorting items and items in rule areas), pour problems
+  1258 to 1272, vias 26312 to 25734, wire unchanged. Wall time: geometric mean 2% higher, total 2%
+  lower. One board ran into its 30-minute budget (TMC261-stepstick, 1196 s before); routed again
+  alone on a quiet machine it took 1652 s (autorouter 742 s and optimizer 269 s, before 511 s and
+  89 s). Against upstream v2.6.0 given each board's `.kicad_pro` and `.kicad_pcb`, in the same
+  run: complete 689 against 771, KiCad unconnected 2849 against 2501, new routing violations 2068
+  against 1808, speed 1.14x (geometric mean; see the README). Upstream itself went from 420 to 689
+  complete boards between `12f085e6efa0` (DSN only) and v2.6.0 with the KiCad files.
 
 ## G2 design: GPU global router
 

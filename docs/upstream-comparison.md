@@ -148,6 +148,11 @@ All three get the same input file, JVM options and job timeout.
     disagree with KiCad's zone fill. Elsewhere Freerouting's unrouted count decides. Clean:
     complete, with no clearance violation (Freerouting or referee), no new KiCad routing violation
     and no pour problem (isolated copper, starved thermal).
+  - With `--upstream-kicad`, upstream's own violation count also holds the violations it finds in
+    the KiCad board before routing (pins against keepouts or the board outline, for example), which
+    v2.6.0 reports as pre-existing and unfixable. On the 979 Tier A and B boards it counted 8675,
+    8635 of them pre-existing, where the referee found 1333. Upstream's "complete and clean" in the report is then lower than the referee and
+    KiCad alone would make it; compare the configurations by the referee and KiCad.
   - The referee's dead copper islands (its own coarse reading of pours) are left out of its
     violation count. KiCad judges the pours.
   - Totals are summed only over the boards that every configuration routed, so a failed run cannot
